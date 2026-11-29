@@ -4,6 +4,7 @@ class Product {
   final String name;
   final String? brand;
   final String? category;
+  final String? productType;
   final String? description;
   final double price;
   final String imageUrl;
@@ -21,6 +22,7 @@ class Product {
     required this.name,
     this.brand,
     this.category,
+    this.productType,
     this.description,
     required this.price,
     required this.imageUrl,
@@ -38,6 +40,7 @@ class Product {
         'name': name,
         'brand': brand,
         'category': category,
+        'product_type': productType,
         'description': description,
         'price': price,
         'image_url': imageUrl,
@@ -55,6 +58,7 @@ class Product {
         name: map['name'] as String,
         brand: map['brand'] as String?,
         category: map['category'] as String?,
+        productType: map['product_type'] as String?,
         description: map['description'] as String?,
         price: (map['price'] as num).toDouble(),
         imageUrl: map['image_url'] as String,

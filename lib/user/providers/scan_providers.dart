@@ -45,6 +45,7 @@ class ProductDetail {
   final double price;
   final String? brand;
   final String? category;
+  final String? productType;
   final String? description;
   final String material;
   final String recyclable;
@@ -62,6 +63,7 @@ class ProductDetail {
     required this.price,
     this.brand,
     this.category,
+    this.productType,
     this.description,
     required this.material,
     required this.recyclable,
@@ -81,6 +83,7 @@ class ProductDetail {
       price: (map['price'] as num?)?.toDouble() ?? 0,
       brand: map['brand'] as String?,
       category: map['category'] as String?,
+      productType: map['product_type'] as String?,
       description: map['description'] as String?,
       material: map['material'] as String? ?? 'Unknown',
       recyclable: map['recyclable'] as String? ?? 'Unknown',

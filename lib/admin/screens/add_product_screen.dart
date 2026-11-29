@@ -7,6 +7,7 @@ import '../providers/add_product_providers.dart';
 import '../providers/dashboard_providers.dart';
 import '../../core/utils/eco_score.dart';
 import '../../core/constants/categories.dart';
+import '../../core/constants/product_types.dart';
 
 class AddProductScreen extends ConsumerStatefulWidget {
   final String storeId;
@@ -39,6 +40,7 @@ class AddProductScreenState extends ConsumerState<AddProductScreen> {
 
   File? productImage;
   String? selectedCategory;
+  String? selectedProductType;
 
   String material = 'Recycled material';
   String reusable = 'Yes';
@@ -179,6 +181,12 @@ class AddProductScreenState extends ConsumerState<AddProductScreen> {
       );
       return;
     }
+    if (selectedProductType == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select a product type')),
+      );
+      return;
+    }
 
     await ref.read(addProductNotifierProvider.notifier).saveProduct(
           storeId: widget.storeId,
@@ -186,6 +194,7 @@ class AddProductScreenState extends ConsumerState<AddProductScreen> {
           name: nameController.text.trim(),
           brand: brandController.text.trim().isEmpty ? null : brandController.text.trim(),
           category: selectedCategory!,
+          productType: selectedProductType!,
           description: descriptionController.text.trim().isEmpty ? null : descriptionController.text.trim(),
           price: double.tryParse(priceController.text.trim()) ?? 0,
           material: material,
@@ -329,6 +338,19 @@ class AddProductScreenState extends ConsumerState<AddProductScreen> {
                       .toList(),
                   onChanged: (v) => setState(() => selectedCategory = v),
                   validator: (v) => v == null ? 'Select a category' : null,
+                ),
+                const SizedBox(height: 18),
+                DropdownButtonFormField<String>(
+                  value: selectedProductType,
+                  decoration: buildInputDecoration(label: 'Product type', icon: Icons.style_outlined),
+                  dropdownColor: pureWhite,
+                  style: const TextStyle(color: textDark),
+                  hint: const Text('Select a product type'),
+                  items: productTypes
+                      .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                      .toList(),
+                  onChanged: (v) => setState(() => selectedProductType = v),
+                  validator: (v) => v == null ? 'Select a product type' : null,
                 ),
                 const SizedBox(height: 18),
                 existingBrandsAsync.when(

@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../admin/providers/add_product_providers.dart';
 import '../../core/constants/categories.dart';
+import '../../core/constants/product_types.dart';
 import '../../core/services/ai_api_service.dart';
 import '../../core/utils/eco_score.dart';
 import '../providers/vendor_dashboard_providers.dart';
@@ -40,6 +41,7 @@ class VendorEditProductScreenState extends ConsumerState<VendorEditProductScreen
   String? existingImageUrl;
   File? newImageFile;
   String? selectedCategory;
+  String? selectedProductType;
 
   String material = 'Recycled material';
   String reusable = 'Yes';
@@ -85,6 +87,8 @@ class VendorEditProductScreenState extends ConsumerState<VendorEditProductScreen
         descriptionController.text = row['description'] as String? ?? '';
         priceController.text = ((row['price'] as num?) ?? 0).toString();
         selectedCategory = row['category'] as String?;
+        final rawType = row['product_type'] as String?;
+        selectedProductType = (rawType != null && productTypes.contains(rawType)) ? rawType : null;
         material = row['material'] as String? ?? material;
         recyclable = row['recyclable'] as String? ?? recyclable;
         reusable = row['reusable'] as String? ?? reusable;
@@ -119,6 +123,12 @@ class VendorEditProductScreenState extends ConsumerState<VendorEditProductScreen
       );
       return;
     }
+    if (selectedProductType == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select a product type')),
+      );
+      return;
+    }
 
     setState(() => isSaving = true);
     final supabase = Supabase.instance.client;
@@ -138,6 +148,7 @@ class VendorEditProductScreenState extends ConsumerState<VendorEditProductScreen
         'name': nameController.text.trim(),
         'brand': brandController.text.trim().isEmpty ? null : brandController.text.trim(),
         'category': selectedCategory,
+        'product_type': selectedProductType,
         'description': descriptionController.text.trim().isEmpty ? null : descriptionController.text.trim(),
         'price': double.tryParse(priceController.text.trim()) ?? 0,
         'image_url': imageUrl,
@@ -275,6 +286,18 @@ class VendorEditProductScreenState extends ConsumerState<VendorEditProductScreen
                   items: productCategories.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
                   onChanged: (v) => setState(() => selectedCategory = v),
                   validator: (v) => v == null ? 'Select a category' : null,
+                ),
+                const SizedBox(height: 16),
+
+                DropdownButtonFormField<String>(
+                  value: selectedProductType,
+                  decoration: buildInputDecoration(label: 'Product Type', icon: Icons.style_outlined),
+                  dropdownColor: pureWhite,
+                  style: const TextStyle(color: textDark),
+                  hint: const Text('Select a product type'),
+                  items: productTypes.map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                  onChanged: (v) => setState(() => selectedProductType = v),
+                  validator: (v) => v == null ? 'Select a product type' : null,
                 ),
                 const SizedBox(height: 16),
 
