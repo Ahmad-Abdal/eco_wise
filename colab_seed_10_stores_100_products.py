@@ -1,10 +1,13 @@
 # ==============================================================================
-# EcoWise Bulk Seed Script (Run as a single cell in Google Colab)
+# EcoWise Complete Bulk Seed Script (Run as a single cell in Google Colab)
 # Seeds:
-#   - 10 Eco-Friendly Pakistani Stores (6 Physical + 4 Online)
-#   - 100 Distinct Household Products across all 9 categories & 17 product types
-#   - Dynamic Eco-Score calculation using EcoScoreCalculator weights
-#   - Real product/store photos uploaded to your Supabase Storage buckets
+#   - 10 Approved Vendor Accounts (unique email + unique password each)
+#   - 10 Stores (6 Physical + 4 Online), each owned by its vendor (stores.vendor_id)
+#   - 10 Approved vendor_applications rows (visible in Admin -> Vendor Management)
+#   - 100 Short-Named Products (strictly 2-3 words max, e.g. "Paper Straws",
+#     "Wooden Hair Comb", "Glazed Clay Tawa", "African Shea Butter")
+#   - Dynamic Eco-Score calculated from 5 attributes (never hardcoded constants)
+#   - Individual product & store images fetched per item & uploaded to Supabase Storage
 #   - MiniLM (all-MiniLM-L6-v2) pgvector embeddings generated for all 100 products
 #
 # Prerequisites:
@@ -13,7 +16,6 @@
 # ==============================================================================
 
 import io
-import os
 import re
 import time
 import requests
@@ -68,30 +70,119 @@ def slugify(text: str) -> str:
 
 
 # ------------------------------------------------------------------------------
-# Image helper: fetches open-license photos via Openverse -> uploads to Supabase
-# Storage (so URLs live permanently on your bucket), with clean PIL fallback.
+# Image pipeline:
+#   1. Wikimedia Commons per exact product/store name (~200 req/min limit)
+#   2. Cached Openverse pool per product_type (stays well below 20 req/min limit)
+#   3. Clean PIL product card fallback -> all uploaded to your Supabase Storage
 # ------------------------------------------------------------------------------
-_IMAGE_CACHE: dict[str, list[bytes]] = {}
+WIKI_HEADERS = {"User-Agent": "EcoWiseAppSeeder/1.0 (https://github.com/ecowise; admin@ecowise.com)"}
+OPENVERSE_HEADERS = {"User-Agent": "EcoWiseAppSeeder/1.0"}
+
+_OPENVERSE_POOL: dict[str, list[bytes]] = {}
+_USED_WIKI_URLS: set[str] = set()
+
 _QUERY_BY_PRODUCT_TYPE = {
     "Toothbrushes": "bamboo toothbrush",
-    "Oral & Dental Care": "natural dental care zero waste",
-    "Straws": "reusable drinking straws",
-    "Cups & Mugs": "ceramic coffee mug cup",
-    "Bottles & Flasks": "stainless steel water bottle",
-    "Cutlery & Spoons": "wooden cutlery spoon fork",
-    "Plates & Bowls": "wooden bowl plate eco tableware",
-    "Food Containers": "glass food storage container",
-    "Storage & Organizers": "woven storage basket organizer",
-    "Reusable Bags": "cotton canvas tote bag",
-    "Soaps & Skincare": "natural handmade soap bar",
-    "Razors & Grooming": "safety razor bamboo grooming",
-    "Cleaners & Sprays": "eco cleaning spray bottle",
-    "Dishwashing": "wooden dish brush sponge",
-    "Laundry Care": "wool dryer balls eco laundry",
-    "Apparel & Textiles": "organic cotton kitchen towel",
-    "Paper & Packaging": "kraft paper bag packaging box",
-    "Other": "sustainable eco friendly home",
+    "Oral & Dental Care": "dental floss oral care",
+    "Straws": "drinking straws",
+    "Cups & Mugs": "coffee mug cup",
+    "Bottles & Flasks": "water bottle flask",
+    "Cutlery & Spoons": "wooden cutlery spoon",
+    "Plates & Bowls": "dinner plate bowl",
+    "Food Containers": "glass lunch container",
+    "Storage & Organizers": "woven storage basket",
+    "Reusable Bags": "cotton tote bag",
+    "Soaps & Skincare": "natural soap bar",
+    "Razors & Grooming": "wooden comb razor",
+    "Cleaners & Sprays": "cleaning spray bottle",
+    "Dishwashing": "dish brush sponge",
+    "Laundry Care": "laundry detergent wool balls",
+    "Apparel & Textiles": "cotton towel linen",
+    "Paper & Packaging": "kraft paper box packaging",
+    "Other": "sustainable eco product",
 }
+
+
+def _download_valid_jpeg(url: str, headers: dict) -> bytes | None:
+    try:
+        r = requests.get(url, headers=headers, timeout=10)
+        ctype = r.headers.get("Content-Type", "").lower()
+        if r.status_code == 200 and ctype.startswith("image/") and "svg" not in ctype and 2048 < len(r.content) < 4_000_000:
+            pil_img = Image.open(io.BytesIO(r.content)).convert("RGB")
+            pil_img.thumbnail((800, 800))
+            out = io.BytesIO()
+            pil_img.save(out, format="JPEG", quality=85)
+            return out.getvalue()
+    except Exception:
+        pass
+    return None
+
+
+def _fetch_wikimedia_image(search_term: str) -> bytes | None:
+    try:
+        resp = requests.get(
+            "https://commons.wikimedia.org/w/api.php",
+            params={
+                "action": "query",
+                "format": "json",
+                "formatversion": "2",
+                "generator": "search",
+                "gsrnamespace": 6,
+                "gsrlimit": 8,
+                "gsrsearch": search_term,
+                "prop": "imageinfo",
+                "iiprop": "url|mime",
+                "iiurlwidth": 600,
+            },
+            headers=WIKI_HEADERS,
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            return None
+        pages = resp.json().get("query", {}).get("pages", [])
+        for page in pages:
+            info = (page.get("imageinfo") or [{}])[0]
+            mime = (info.get("mime") or "").lower()
+            if mime not in {"image/jpeg", "image/png", "image/webp"}:
+                continue
+            thumb = info.get("thumburl") or info.get("url")
+            if not thumb or thumb in _USED_WIKI_URLS:
+                continue
+            data = _download_valid_jpeg(thumb, WIKI_HEADERS)
+            if data:
+                _USED_WIKI_URLS.add(thumb)
+                return data
+    except Exception:
+        pass
+    return None
+
+
+def _fetch_openverse_pool(query: str) -> list[bytes]:
+    if query in _OPENVERSE_POOL:
+        return _OPENVERSE_POOL[query]
+    images: list[bytes] = []
+    try:
+        resp = requests.get(
+            "https://api.openverse.org/v1/images/",
+            params={"q": query, "page_size": 12, "mature": "false"},
+            headers=OPENVERSE_HEADERS,
+            timeout=10,
+        )
+        if resp.status_code == 200:
+            for item in resp.json().get("results", []):
+                img_url = item.get("thumbnail") or item.get("url")
+                if not img_url:
+                    continue
+                data = _download_valid_jpeg(img_url, OPENVERSE_HEADERS)
+                if data:
+                    images.append(data)
+                    if len(images) >= 8:
+                        break
+        time.sleep(0.35)
+    except Exception:
+        pass
+    _OPENVERSE_POOL[query] = images
+    return images
 
 
 def _make_placeholder_image(label: str, subtitle: str) -> bytes:
@@ -106,53 +197,29 @@ def _make_placeholder_image(label: str, subtitle: str) -> bytes:
     return buf.getvalue()
 
 
-def _fetch_openverse_pool(query: str) -> list[bytes]:
-    if query in _IMAGE_CACHE:
-        return _IMAGE_CACHE[query]
-    images: list[bytes] = []
-    try:
-        resp = requests.get(
-            "https://api.openverse.org/v1/images/",
-            params={"q": query, "page_size": 10, "mature": "false"},
-            headers={"User-Agent": "EcoWiseSeeder/1.0"},
-            timeout=10,
-        )
-        if resp.status_code == 200:
-            for item in resp.json().get("results", []):
-                img_url = item.get("thumbnail") or item.get("url")
-                if not img_url:
-                    continue
-                try:
-                    r = requests.get(img_url, headers={"User-Agent": "EcoWiseSeeder/1.0"}, timeout=8)
-                    ctype = r.headers.get("Content-Type", "")
-                    if r.status_code == 200 and ctype.startswith("image/") and 2048 < len(r.content) < 3_000_000:
-                        # Convert cleanly to JPEG so Flutter Image.network decodes consistently
-                        pil_img = Image.open(io.BytesIO(r.content)).convert("RGB")
-                        pil_img.thumbnail((800, 800))
-                        out = io.BytesIO()
-                        pil_img.save(out, format="JPEG", quality=85)
-                        images.append(out.getvalue())
-                        if len(images) >= 6:
-                            break
-                except Exception:
-                    continue
-        time.sleep(0.25)
-    except Exception:
-        pass
-    _IMAGE_CACHE[query] = images
-    return images
-
-
-def upload_seed_image(bucket: str, key: str, query: str, fallback_title: str, fallback_sub: str, index: int = 0) -> str:
-    pool = _fetch_openverse_pool(query)
-    if pool:
-        data = pool[index % len(pool)]
+def upload_seed_image(
+    bucket: str,
+    key: str,
+    specific_query: str,
+    pool_query: str,
+    fallback_title: str,
+    fallback_sub: str,
+    index: int = 0,
+) -> str:
+    data = _fetch_wikimedia_image(specific_query)
+    if data:
         filename = f"seed/{key}.jpg"
         content_type = "image/jpeg"
     else:
-        data = _make_placeholder_image(fallback_title, fallback_sub)
-        filename = f"seed/{key}.png"
-        content_type = "image/png"
+        pool = _fetch_openverse_pool(pool_query)
+        if pool:
+            data = pool[index % len(pool)]
+            filename = f"seed/{key}.jpg"
+            content_type = "image/jpeg"
+        else:
+            data = _make_placeholder_image(fallback_title, fallback_sub)
+            filename = f"seed/{key}.png"
+            content_type = "image/png"
 
     supabase.storage.from_(bucket).upload(
         path=filename,
@@ -163,24 +230,32 @@ def upload_seed_image(bucket: str, key: str, query: str, fallback_title: str, fa
 
 
 # ------------------------------------------------------------------------------
-# 10 Recommended Pakistani Stores (6 Physical + 4 Online)
-# Matches Eco_Friendly_Household_Vendors sheet
+# 10 Vendors & 10 Stores (6 Physical + 4 Online)
+# Every vendor gets a unique email, unique password, profile, and vendor_application
 # ------------------------------------------------------------------------------
 STORES = [
     {
         "name": "Green Upshot",
+        "owner_name": "Hamza Tariq",
+        "email": "greenupshot@ecowise.pk",
+        "password": "GreenUp#2026",
+        "contact_number": "03014512001",
         "store_type": "physical",
         "address": "15 MM Alam Road, Block C2, Gulberg III, Lahore, Pakistan",
         "latitude": 31.5112,
         "longitude": 74.3511,
-        "phone": None,
+        "phone": "03014512001",
         "website": "https://greenupshot.co",
         "opening_hours": "10:00 AM - 9:00 PM",
-        "description": "Sustainable lifestyle brand in Pakistan offering bamboo toothbrushes, bamboo cutlery travel sets, glass tumblers, and steel bottles.",
-        "img_query": "eco friendly zero waste shop",
+        "description": "Sustainable lifestyle brand in Pakistan offering bamboo toothbrushes, wooden hair combs, clay bottles, and glass tumblers.",
+        "img_query": "eco friendly store shelf wood",
     },
     {
         "name": "Nashonuma",
+        "owner_name": "Zainab Farooq",
+        "email": "nashonuma@ecowise.pk",
+        "password": "NashEco#2026",
+        "contact_number": "03134912044",
         "store_type": "physical",
         "address": "The Enterprise Building, Thokar Niaz Baig, Lahore, Pakistan",
         "latitude": 31.4847,
@@ -188,433 +263,465 @@ STORES = [
         "phone": "+92 313 4912044",
         "website": "https://www.nashonuma.com",
         "opening_hours": "9:30 AM - 7:30 PM",
-        "description": "Pioneering Pakistani eco store offering bamboo toothbrushes, dental floss, birchwood cutlery, and sustainable home essentials.",
-        "img_query": "bamboo wood eco store shelf",
+        "description": "Pioneering Pakistani eco store offering bamboo toothbrushes, silk dental floss, shea butter, and natural home goods.",
+        "img_query": "zero waste natural shop",
     },
     {
         "name": "ERB Eco Reusable Bags",
+        "owner_name": "Bilal Siddiqui",
+        "email": "erbbags@ecowise.pk",
+        "password": "ErbBags#2026",
+        "contact_number": "03214512003",
         "store_type": "physical",
         "address": "Saddar Packaging & Textile Market, Karachi, Pakistan",
         "latitude": 24.8556,
         "longitude": 67.0226,
-        "phone": None,
+        "phone": "03214512003",
         "website": "https://ecobags.pk",
         "opening_hours": "10:00 AM - 8:00 PM",
-        "description": "Reusable cotton tote bags, washable canvas grocery bags, and organic produce bags built to replace single-use plastic carriers.",
-        "img_query": "cotton canvas tote bags shop",
+        "description": "Reusable cotton tote bags, canvas grocery bags, and produce pouches built to replace single-use plastic bags.",
+        "img_query": "reusable cotton tote bags store",
     },
     {
         "name": "Target Traders",
+        "owner_name": "Usman Butt",
+        "email": "targettraders@ecowise.pk",
+        "password": "TargetT#2026",
+        "contact_number": "03334512004",
         "store_type": "physical",
         "address": "Small Industrial Estate, Sialkot, Punjab, Pakistan",
         "latitude": 32.4945,
         "longitude": 74.5229,
-        "phone": None,
+        "phone": "03334512004",
         "website": "https://targetraderpk.com",
         "opening_hours": "9:00 AM - 7:00 PM",
-        "description": "Household manufacturer supplying storage baskets, glass pantry jars, modular kitchen organizers, and durable home utilities.",
-        "img_query": "home storage baskets store",
+        "description": "Household manufacturer supplying storage baskets, glass pantry jars, bamboo trays, and kitchen organizers.",
+        "img_query": "woven basket home organization",
     },
     {
         "name": "SV Bazaar",
+        "owner_name": "Sana Raza",
+        "email": "svbazaar@ecowise.pk",
+        "password": "SvBazar#2026",
+        "contact_number": "03454512005",
         "store_type": "physical",
         "address": "Gulshan-e-Iqbal Block 13-D, Karachi, Pakistan",
         "latitude": 24.9180,
         "longitude": 67.0971,
-        "phone": None,
+        "phone": "03454512005",
         "website": "https://svbazaar.pk",
         "opening_hours": "10:00 AM - 9:00 PM",
-        "description": "Pakistani household retail hub featuring biodegradable bagasse tableware, eco packaging, and zero-waste dining supplies.",
-        "img_query": "biodegradable tableware shop",
+        "description": "Pakistani household retail store featuring biodegradable bagasse plates, bowls, steel spoons, and eco sponges.",
+        "img_query": "biodegradable tableware store",
     },
     {
         "name": "Green Home Solutions Pakistan",
+        "owner_name": "Ayesha Malik",
+        "email": "greenhome@ecowise.pk",
+        "password": "GrnHome#2026",
+        "contact_number": "03004512006",
         "store_type": "physical",
         "address": "Model Town Link Road, Lahore, Pakistan",
         "latitude": 31.4826,
         "longitude": 74.3239,
-        "phone": None,
+        "phone": "03004512006",
         "website": "https://greenhomes.pk",
         "opening_hours": "9:00 AM - 8:00 PM",
-        "description": "Sustainable household solutions including refillable glass sprays, wool dryer balls, bamboo dishware, and natural textiles.",
-        "img_query": "sustainable household products store",
+        "description": "Sustainable household solutions including glass spray bottles, wool dryer balls, bamboo dishware, and safety razors.",
+        "img_query": "sustainable eco friendly kitchen",
     },
     {
         "name": "WBM Home",
+        "owner_name": "Omar Qureshi",
+        "email": "wbmhome@ecowise.pk",
+        "password": "WbmHome#2026",
+        "contact_number": "03024512007",
         "store_type": "online",
         "address": None,
         "latitude": None,
         "longitude": None,
-        "phone": None,
+        "phone": "03024512007",
         "website": "https://wbm.com.pk",
         "opening_hours": "24/7 Online Orders",
-        "description": "WBM Home & WBM Mart Pakistan offering plant-based eco cleaners, laundry detergents, natural soaps, and household essentials.",
-        "img_query": "natural cleaning household essentials",
+        "description": "WBM Home Pakistan offering plant-based surface cleaners, bio laundry liquids, Himalayan hand wash, and botanical soaps.",
+        "img_query": "natural cleaning soap bottles",
     },
     {
         "name": "Central Mart",
+        "owner_name": "Hira Nadeem",
+        "email": "centralmart@ecowise.pk",
+        "password": "CntMart#2026",
+        "contact_number": "03124512008",
         "store_type": "online",
         "address": None,
         "latitude": None,
         "longitude": None,
-        "phone": None,
+        "phone": "03124512008",
         "website": "https://cybermart.pk",
         "opening_hours": "24/7 Online Orders",
-        "description": "Online marketplace in Pakistan for kitchen organizers, lunch containers, ceramic mugs, and sustainable home accessories.",
-        "img_query": "modern kitchen organization",
+        "description": "Online marketplace in Pakistan for coffee mugs, glass bento boxes, bamboo trays, and kitchen textiles.",
+        "img_query": "kitchen tableware ceramic mugs",
     },
     {
         "name": "VSmart.pk",
+        "owner_name": "Saad Ahmed",
+        "email": "vsmart@ecowise.pk",
+        "password": "VSmartP#2026",
+        "contact_number": "03314512009",
         "store_type": "online",
         "address": None,
         "latitude": None,
         "longitude": None,
-        "phone": None,
+        "phone": "03314512009",
         "website": "https://vmart.pk",
         "opening_hours": "24/7 Online Orders",
-        "description": "Online distribution store featuring vacuum-insulated stainless steel bottles, flasks, beverage mugs, and kitchen storage.",
-        "img_query": "stainless steel bottles drinkware",
+        "description": "Online store for insulated steel water bottles, copper flasks, spice racks, and travel cutlery.",
+        "img_query": "stainless steel water bottle",
     },
     {
         "name": "EcoPak Pakistan",
+        "owner_name": "Danyal Khan",
+        "email": "ecopak@ecowise.pk",
+        "password": "EcoPakP#2026",
+        "contact_number": "03414512010",
         "store_type": "online",
         "address": None,
         "latitude": None,
         "longitude": None,
-        "phone": None,
+        "phone": "03414512010",
         "website": "https://ecopakonline.com",
         "opening_hours": "Mon - Sat · 9:00 AM - 7:00 PM",
-        "description": "Pakistan eco-packaging store supplying compostable paper coffee cups, paper straws, birchwood cutlery, and kraft boxes.",
-        "img_query": "kraft paper packaging cups",
+        "description": "Pakistan eco-packaging store supplying paper coffee cups, paper straws, birchwood cutlery, and kraft bags.",
+        "img_query": "kraft paper bags coffee cups",
     },
 ]
 
 # ------------------------------------------------------------------------------
-# 100 Distinct Products (10 per store = 100 total)
+# 100 Short-Named Products (strictly 2-3 words each; 10 per store = 100 total)
 # Tuple format:
 #   (store_name, name, brand, category, product_type, price_pkr,
 #    material, reusable, recyclable, packaging, certification, description)
 # ------------------------------------------------------------------------------
 PRODUCTS = [
     # ==================== 1. Green Upshot (10) ====================
-    ("Green Upshot", "Green Upshot Adult Bamboo Toothbrush", "Green Upshot", "Personal Care", "Toothbrushes", 350,
+    ("Green Upshot", "Bamboo Toothbrush", "Green Upshot", "Personal Care", "Toothbrushes", 350,
      "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Biodegradable Moso bamboo handle toothbrush with soft BPA-free bristles packed in kraft cardboard."),
-    ("Green Upshot", "Green Upshot Charcoal Bamboo Toothbrush Pack", "Green Upshot", "Personal Care", "Toothbrushes", 650,
+     "Biodegradable Moso bamboo toothbrush with soft BPA-free bristles."),
+    ("Green Upshot", "Bamboo Toothbrush Case", "Green Upshot", "Personal Care", "Toothbrushes", 590,
      "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Set of two charcoal-infused bamboo toothbrushes with compostable zero-plastic packaging."),
-    ("Green Upshot", "Standard Nylon Plastic Toothbrush", "Generic Care", "Personal Care", "Toothbrushes", 180,
+     "Hollow natural bamboo toothbrush travel box for hygienic carrying."),
+    ("Green Upshot", "Plastic Toothbrush", "DailyCare", "Personal Care", "Toothbrushes", 180,
      "Conventional plastic", "Yes", "No", "High", "Explicitly conventional/non-organic",
-     "Conventional petroleum-plastic toothbrush sealed inside a non-recyclable blister card."),
-    ("Green Upshot", "Bamboo Travel Cutlery Roll Set", "Green Upshot", "Kitchen Accessories", "Cutlery & Spoons", 1250,
+     "Standard single-polymer plastic toothbrush in sealed blister packaging."),
+    ("Green Upshot", "Wooden Hair Comb", "Green Upshot", "Personal Care", "Razors & Grooming", 595,
      "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Portable reusable bamboo fork, spoon, butter knife, and canvas travel pouch for office or trips."),
-    ("Green Upshot", "Disposable Plastic Party Spoons (50 Pack)", "QuickServe", "Dining", "Cutlery & Spoons", 220,
-     "Conventional plastic", "No", "No", "High", "Explicitly conventional/non-organic",
-     "Single-use polystyrene plastic spoons wrapped in polyethylene sleeve."),
-    ("Green Upshot", "Glass Tumbler Bottle with Bamboo Lid & Straw", "Green Upshot", "Kitchen Accessories", "Cups & Mugs", 1850,
+     "Anti-static handcrafted natural wooden pocket hair comb."),
+    ("Green Upshot", "Wooden Hair Brush", "Green Upshot", "Personal Care", "Razors & Grooming", 1290,
+     "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
+     "Bamboo cushion hair brush with organic cotton pouch."),
+    ("Green Upshot", "Bamboo Straw Set", "Green Upshot", "Kitchen Accessories", "Straws", 650,
+     "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
+     "Reusable bamboo drinking straws with cleaning brush and cloth bag."),
+    ("Green Upshot", "Bamboo Cutlery Set", "Green Upshot", "Kitchen Accessories", "Cutlery & Spoons", 1250,
+     "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
+     "Roll-up portable bamboo fork, spoon, and knife travel kit."),
+    ("Green Upshot", "Glass Tumbler Bottle", "Green Upshot", "Kitchen Accessories", "Cups & Mugs", 2895,
      "Glass", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Borosilicate glass iced-coffee cup featuring a natural bamboo lid and matching reusable straw."),
-    ("Green Upshot", "Insulated Stainless Steel Sipper Bottle 750ml", "Green Upshot", "Kitchen Accessories", "Bottles & Flasks", 2400,
-     "Stainless steel", "Yes", "Yes", "Low", "Not certified",
-     "Double-wall food-grade steel bottle that keeps water cold all day without plastic liners."),
-    ("Green Upshot", "Stainless Steel Straw Kit with Cleaning Brush", "Green Upshot", "Kitchen Accessories", "Straws", 780,
-     "Stainless steel", "Yes", "Yes", "Low", "Not certified",
-     "Four straight and bent reusable metal drinking straws in a cotton drawstring pouch."),
-    ("Green Upshot", "Bamboo Travel Soap Case", "Green Upshot", "Personal Care", "Soaps & Skincare", 720,
-     "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Natural carved bamboo draining soap dish and travel case for solid shampoo and soap bars."),
-    ("Green Upshot", "Seed-Paper Eco Stationery & Desk Pouch", "Green Upshot", "Home & Living", "Other", 950,
-     "Recycled material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Recycled cotton-paper notebook paired with a cork card sleeve in zero-plastic wrapping."),
+     "Reusable glass tumbler with bamboo lid and matching straw."),
+    ("Green Upshot", "Clay Water Bottle", "Green Upshot", "Kitchen Accessories", "Bottles & Flasks", 1650,
+     "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
+     "Natural handcrafted terracotta clay cooling water bottle."),
+    ("Green Upshot", "Glazed Clay Tawa", "Green Upshot", "Kitchen Accessories", "Plates & Bowls", 2649,
+     "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
+     "Food-safe ceramic glazed clay flatbread tawa pan."),
 
     # ==================== 2. Nashonuma (10) ====================
-    ("Nashonuma", "Nashonuma Soft Bristle Bamboo Toothbrush", "Nashonuma", "Personal Care", "Toothbrushes", 320,
+    ("Nashonuma", "Charcoal Bamboo Toothbrush", "Nashonuma", "Personal Care", "Toothbrushes", 390,
      "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Plastic-free ergonomic bamboo handle toothbrush packaged in recycled unbleached paper."),
-    ("Nashonuma", "Kids Mini Bamboo Toothbrush", "Nashonuma", "Personal Care", "Toothbrushes", 290,
+     "Ergonomic bamboo toothbrush fitted with charcoal-infused bristles."),
+    ("Nashonuma", "Kids Bamboo Toothbrush", "Nashonuma", "Personal Care", "Toothbrushes", 290,
      "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Child-sized biodegradable bamboo toothbrush with gentle rounded bristles."),
-    ("Nashonuma", "Biodegradable Corn-Silk Dental Floss", "Nashonuma", "Personal Care", "Oral & Dental Care", 680,
+     "Child-sized biodegradable bamboo toothbrush with soft bristles."),
+    ("Nashonuma", "Silk Dental Floss", "Nashonuma", "Personal Care", "Oral & Dental Care", 680,
      "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Compostable mint dental floss housed inside a refillable glass dispenser bottle."),
-    ("Nashonuma", "Plastic Floss Picks Bag (100 Count)", "DailyClean", "Personal Care", "Oral & Dental Care", 340,
+     "Biodegradable mint floss housed in a refillable glass bottle."),
+    ("Nashonuma", "Plastic Floss Picks", "DailyCare", "Personal Care", "Oral & Dental Care", 340,
      "Conventional plastic", "No", "No", "High", "Explicitly conventional/non-organic",
-     "Single-use molded virgin plastic dental floss picks in non-recyclable zip pouch."),
-    ("Nashonuma", "Birchwood Spoon & Fork Set (25 Pack)", "Nashonuma", "Dining", "Cutlery & Spoons", 520,
-     "Bamboo / wood", "No", "Yes", "Low", "Certified organic/sustainable",
-     "Smooth chemical-free birchwood cutlery ideal for events and plastic-free catering."),
-    ("Nashonuma", "Natural Neem Wood Detangling Comb", "Nashonuma", "Personal Care", "Razors & Grooming", 490,
+     "Disposable molded virgin plastic dental floss picks."),
+    ("Nashonuma", "Neem Wood Comb", "Nashonuma", "Personal Care", "Razors & Grooming", 490,
      "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Handcrafted organic neem wood wide-tooth comb finished with cold-pressed oils."),
-    ("Nashonuma", "Natural Plant Loofah Bath Scrubber", "Nashonuma", "Personal Care", "Soaps & Skincare", 420,
+     "Wide-tooth antimicrobial organic neem wood hair comb."),
+    ("Nashonuma", "Plastic Hair Comb", "StyleBasic", "Personal Care", "Razors & Grooming", 150,
+     "Conventional plastic", "Yes", "No", "High", "Explicitly conventional/non-organic",
+     "Injection-molded plastic comb wrapped in polythene sleeve."),
+    ("Nashonuma", "African Shea Butter", "Marjaan", "Personal Care", "Soaps & Skincare", 1195,
+     "Organic natural material", "No", "Yes", "Low", "Certified organic/sustainable",
+     "Unrefined natural moisturizing shea butter in reusable metal tin."),
+    ("Nashonuma", "Plant Loofah Scrubber", "Nashonuma", "Personal Care", "Soaps & Skincare", 420,
      "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Zero-waste sun-dried gourd plant exfoliating body sponge that composts cleanly."),
-    ("Nashonuma", "Compostable Bamboo Straw Pack (6 Straws)", "Nashonuma", "Kitchen Accessories", "Straws", 550,
-     "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Washable whole-cane bamboo drinking straws with natural sisal cleaning brush."),
-    ("Nashonuma", "Unbleached Kraft Stand-Up Food Pouches", "Nashonuma", "Storage", "Paper & Packaging", 890,
+     "Compostable sun-dried natural gourd bath exfoliating sponge."),
+    ("Nashonuma", "Natural Clay Soap", "Nashonuma", "Personal Care", "Soaps & Skincare", 480,
+     "Organic natural material", "No", "Yes", "Low", "Certified organic/sustainable",
+     "Cold-pressed honey and mineral bar soap in kraft wrap."),
+    ("Nashonuma", "Kraft Food Pouches", "Nashonuma", "Storage", "Paper & Packaging", 890,
      "Recycled material", "Yes", "Yes", "Low", "Not certified",
-     "Recyclable brown kraft dry-pantry pouches crafted from sustainably sourced paper fibers."),
-    ("Nashonuma", "Wooden Beard & Grooming Brush", "Nashonuma", "Personal Care", "Razors & Grooming", 1150,
-     "Bamboo / wood", "Yes", "Yes", "Low", "Not certified",
-     "Beechwood handle grooming brush fitted with firm plant tampico bristles."),
+     "Recyclable brown kraft pantry storage zip pouches."),
 
     # ==================== 3. ERB Eco Reusable Bags (10) ====================
-    ("ERB Eco Reusable Bags", "Organic Cotton Grocery Tote Bag", "ERB Bags", "Shopping", "Reusable Bags", 590,
+    ("ERB Eco Reusable Bags", "Cotton Tote Bag", "ERB Bags", "Shopping", "Reusable Bags", 590,
      "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Sturdy washable organic cotton tote built for heavy weekly supermarket runs."),
-    ("ERB Eco Reusable Bags", "Heavyweight Canvas Shopper Bag", "ERB Bags", "Shopping", "Reusable Bags", 850,
+     "Washable organic cotton tote built for daily grocery shopping."),
+    ("ERB Eco Reusable Bags", "Canvas Grocery Bag", "ERB Bags", "Shopping", "Reusable Bags", 850,
      "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "12oz unbleached cotton canvas shopping bag with reinforced stitched shoulder handles."),
-    ("ERB Eco Reusable Bags", "Reusable Cotton Mesh Produce Bags (5 Pack)", "ERB Bags", "Shopping", "Reusable Bags", 980,
+     "Heavyweight cotton canvas carry bag with reinforced handles."),
+    ("ERB Eco Reusable Bags", "Mesh Produce Bags", "ERB Bags", "Shopping", "Reusable Bags", 980,
      "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Breathable drawstring cotton net bags for zero-plastic fruit and vegetable shopping."),
-    ("ERB Eco Reusable Bags", "Recycled PET Foldable Grocery Tote", "ERB Bags", "Shopping", "Reusable Bags", 480,
+     "Set of breathable drawstring cotton fruit and vegetable bags."),
+    ("ERB Eco Reusable Bags", "Foldable Recycled Tote", "ERB Bags", "Shopping", "Reusable Bags", 480,
      "Recycled plastic", "Yes", "Yes", "Low", "Not certified",
-     "Compact fold-up shopping carrier woven from 100% post-consumer recycled PET bottles."),
-    ("ERB Eco Reusable Bags", "Jute Farmers Market Carryall", "ERB Bags", "Shopping", "Reusable Bags", 1120,
+     "Compact fold-up grocery bag made from recycled plastic bottles."),
+    ("ERB Eco Reusable Bags", "Jute Shopping Bag", "ERB Bags", "Shopping", "Reusable Bags", 1120,
      "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Natural burlap jute grocery bag with laminated starch inner lining for easy wiping."),
-    ("ERB Eco Reusable Bags", "Single-Use Polythene Shopper Roll", "MetroWrap", "Shopping", "Reusable Bags", 190,
+     "Durable burlap jute grocery carryall with stitched handles."),
+    ("ERB Eco Reusable Bags", "Plastic Shopping Bags", "MetroWrap", "Shopping", "Reusable Bags", 190,
      "Conventional plastic", "No", "No", "High", "Explicitly conventional/non-organic",
-     "Disposable thin LDPE polythene supermarket carry bags."),
-    ("ERB Eco Reusable Bags", "Organic Cotton Bread & Roti Storage Sack", "ERB Bags", "Storage", "Food Containers", 640,
+     "Single-use thin polythene plastic carrier roll."),
+    ("ERB Eco Reusable Bags", "Cotton Bread Bag", "ERB Bags", "Storage", "Food Containers", 640,
      "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Washable unbleached cotton drawstring bread bag keeping baked goods fresh plastic-free."),
-    ("ERB Eco Reusable Bags", "Recycled Canvas Everyday Work Tote", "ERB Bags", "Fashion", "Reusable Bags", 1650,
+     "Unbleached cotton drawstring bread storage sack."),
+    ("ERB Eco Reusable Bags", "Canvas Work Tote", "ERB Bags", "Fashion", "Reusable Bags", 1650,
      "Recycled material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Minimalist reusable everyday carry tote cut from upcycled garment mill cotton canvas."),
-    ("ERB Eco Reusable Bags", "Washable Canvas Insulated Lunch Bag", "ERB Bags", "Shopping", "Food Containers", 1450,
+     "Minimalist reusable everyday tote stitched from upcycled canvas."),
+    ("ERB Eco Reusable Bags", "Canvas Lunch Bag", "ERB Bags", "Shopping", "Food Containers", 1450,
      "Organic natural material", "Yes", "Depends", "Low", "Not certified",
-     "Reusable zippered cotton canvas lunch carrier with food-safe aluminum foil lining."),
-    ("ERB Eco Reusable Bags", "Cotton Laundry Hamper Liner Bag", "ERB Bags", "Laundry", "Reusable Bags", 920,
+     "Reusable zippered cotton canvas insulated lunch carrier."),
+    ("ERB Eco Reusable Bags", "Cotton Laundry Bag", "ERB Bags", "Laundry", "Reusable Bags", 920,
      "Organic natural material", "Yes", "Yes", "Low", "Not certified",
-     "Breathable unbleached cotton drawstring laundry sack replacing plastic wash baskets."),
+     "Breathable unbleached cotton drawstring laundry hamper bag."),
 
     # ==================== 4. Target Traders (10) ====================
-    ("Target Traders", "Handwoven Seagrass Storage Basket", "Target Traders", "Storage", "Storage & Organizers", 1950,
+    ("Target Traders", "Seagrass Storage Basket", "Target Traders", "Storage", "Storage & Organizers", 1950,
      "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Hand-braided natural seagrass basket for living room throws, toys, and pantry storage."),
-    ("Target Traders", "Bamboo Kitchen Drawer Organizer Tray", "Target Traders", "Storage", "Storage & Organizers", 2150,
+     "Hand-braided natural seagrass utility and pantry basket."),
+    ("Target Traders", "Bamboo Drawer Tray", "Target Traders", "Storage", "Storage & Organizers", 2150,
      "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Expandable 6-slot bamboo cutlery and utensil drawer divider with zero plastic."),
-    ("Target Traders", "Borosilicate Glass Jar Set (3 Pack)", "Target Traders", "Storage", "Food Containers", 1750,
-     "Glass", "Yes", "Yes", "Low", "Not certified",
-     "Airtight pantry storage jars made from clear recyclable glass with smooth bamboo lids."),
-    ("Target Traders", "Plastic Countertop Drawer Bin", "BasicHome", "Storage", "Storage & Organizers", 420,
+     "Expandable six-slot bamboo kitchen utensil organizer tray."),
+    ("Target Traders", "Plastic Drawer Bin", "BasicHome", "Storage", "Storage & Organizers", 420,
      "Conventional plastic", "Yes", "Depends", "Medium", "Not certified",
-     "Molded virgin polypropylene utility storage tray wrapped in shrink-film plastic."),
-    ("Target Traders", "Recycled Felt Desk Caddy Organizer", "Target Traders", "Home & Living", "Storage & Organizers", 1280,
+     "Molded virgin polypropylene utility storage tray."),
+    ("Target Traders", "Felt Desk Organizer", "Target Traders", "Home & Living", "Storage & Organizers", 1280,
      "Recycled material", "Yes", "Yes", "Low", "Not certified",
-     "Lightweight collapsible home and desk caddy crafted from recycled post-consumer fibers."),
-    ("Target Traders", "Modular Pantry Bamboo Shelf Rack", "Target Traders", "Kitchen Accessories", "Storage & Organizers", 2300,
+     "Collapsible desk organizer crafted from recycled felt fibers."),
+    ("Target Traders", "Bamboo Shelf Rack", "Target Traders", "Kitchen Accessories", "Storage & Organizers", 2300,
      "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Stackable bamboo spice and bottle countertop organizer built for zero-waste kitchens."),
-    ("Target Traders", "Stainless Steel Lunch Tiffin 3-Tier", "Target Traders", "Kitchen Accessories", "Food Containers", 2650,
-     "Stainless steel", "Yes", "Yes", "Low", "Not certified",
-     "Leak-resistant BPA-free 304 stainless steel meal container with locking steel clasps."),
-    ("Target Traders", "Disposable Clear Plastic Food Tubs (10 Pack)", "PackEasy", "Storage", "Food Containers", 360,
-     "Conventional plastic", "No", "No", "High", "Explicitly conventional/non-organic",
-     "Thin single-use plastic takeaway storage tubs with snap lids."),
-    ("Target Traders", "Recycled Wood Under-Sink Caddy", "Target Traders", "Home & Living", "Storage & Organizers", 1600,
-     "Recycled material", "Yes", "Yes", "Low", "Not certified",
-     "Durable reclaimed pine utility carryall for storing glass cleaning bottles."),
-    ("Target Traders", "Glass Olive Oil & Vinegar Dispenser", "Target Traders", "Kitchen Accessories", "Bottles & Flasks", 980,
+     "Stackable bamboo spice and bottle kitchen shelf rack."),
+    ("Target Traders", "Glass Pantry Jars", "Target Traders", "Storage", "Food Containers", 1750,
      "Glass", "Yes", "Yes", "Low", "Not certified",
-     "Refillable amber UV-protected glass kitchen bottle with stainless steel pour spout."),
+     "Clear borosilicate storage jars sealed with bamboo lids."),
+    ("Target Traders", "Steel Lunch Box", "Target Traders", "Kitchen Accessories", "Food Containers", 2650,
+     "Stainless steel", "Yes", "Yes", "Low", "Not certified",
+     "Leak-resistant three-tier stainless steel tiffin box."),
+    ("Target Traders", "Plastic Food Tubs", "PackEasy", "Storage", "Food Containers", 360,
+     "Conventional plastic", "No", "No", "High", "Explicitly conventional/non-organic",
+     "Disposable thin plastic takeaway containers with snap lids."),
+    ("Target Traders", "Wooden Sink Caddy", "Target Traders", "Home & Living", "Storage & Organizers", 1600,
+     "Recycled material", "Yes", "Yes", "Low", "Not certified",
+     "Reclaimed pine under-sink bottle and brush carryall."),
+    ("Target Traders", "Glass Oil Bottle", "Target Traders", "Kitchen Accessories", "Bottles & Flasks", 980,
+     "Glass", "Yes", "Yes", "Low", "Not certified",
+     "Refillable glass olive oil dispenser with steel pour spout."),
 
     # ==================== 5. SV Bazaar (10) ====================
-    ("SV Bazaar", "Sugarcane Bagasse Dinner Plates (50 Pack)", "SV Eco", "Dining", "Plates & Bowls", 890,
+    ("SV Bazaar", "Bagasse Dinner Plates", "SV Eco", "Dining", "Plates & Bowls", 890,
      "Organic natural material", "No", "Yes", "Low", "Certified organic/sustainable",
-     "Oil-resistant heavy-duty compostable plates pressed from natural sugarcane fiber."),
-    ("SV Bazaar", "Compostable Bagasse Soup Bowls (50 Pack)", "SV Eco", "Dining", "Plates & Bowls", 790,
+     "Heavy-duty compostable plates pressed from natural sugarcane fiber."),
+    ("SV Bazaar", "Bagasse Soup Bowls", "SV Eco", "Dining", "Plates & Bowls", 790,
      "Organic natural material", "No", "Yes", "Low", "Certified organic/sustainable",
-     "Backyard-compostable unbleached plant-fiber bowls built for hot meals."),
-    ("SV Bazaar", "Foam Thermocol Disposable Plates (50 Pack)", "PartyPak", "Dining", "Plates & Bowls", 260,
+     "Unbleached biodegradable plant-fiber bowls for hot meals."),
+    ("SV Bazaar", "Foam Dinner Plates", "PartyPak", "Dining", "Plates & Bowls", 260,
      "Conventional plastic", "No", "No", "High", "Explicitly conventional/non-organic",
-     "Expanded polystyrene foam dinner plates wrapped in non-recyclable plastic wrap."),
-    ("SV Bazaar", "Natural Bamboo Salad Serving Bowl", "SV Eco", "Dining", "Plates & Bowls", 1650,
+     "Disposable expanded polystyrene foam dinner plates."),
+    ("SV Bazaar", "Bamboo Salad Bowl", "SV Eco", "Dining", "Plates & Bowls", 1650,
      "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Smooth hand-finished bamboo wood family salad bowl finished with food-safe beeswax."),
-    ("SV Bazaar", "Reusable Palm-Leaf Party Trays (12 Pack)", "SV Eco", "Dining", "Plates & Bowls", 1180,
+     "Hand-finished solid bamboo wood family salad serving bowl."),
+    ("SV Bazaar", "Palm Leaf Trays", "SV Eco", "Dining", "Plates & Bowls", 1180,
      "Organic natural material", "No", "Yes", "Low", "Certified organic/sustainable",
-     "Heat-pressed fallen areca palm leaf platters with zero chemical binders or coatings."),
-    ("SV Bazaar", "Biodegradable Parchment Food Wraps", "SV Eco", "Kitchen Accessories", "Paper & Packaging", 540,
-     "Organic natural material", "No", "Yes", "Low", "Certified organic/sustainable",
-     "Unbleached chlorine-free compostable baking and sandwich wrap paper roll."),
-    ("SV Bazaar", "Stainless Steel Serving Spoon Set", "SV Eco", "Dining", "Cutlery & Spoons", 1420,
+     "Heat-pressed fallen palm leaf compostable serving platters."),
+    ("SV Bazaar", "Steel Serving Spoons", "SV Eco", "Dining", "Cutlery & Spoons", 1420,
      "Stainless steel", "Yes", "Yes", "Low", "Not certified",
-     "Heavy-gauge forged stainless steel serving spoons crafted to last for decades."),
-    ("SV Bazaar", "Unbleached Cotton Produce Apron", "SV Eco", "Fashion", "Apparel & Textiles", 1350,
+     "Durable stainless steel dining table serving spoon pair."),
+    ("SV Bazaar", "Plastic Party Spoons", "QuickServe", "Dining", "Cutlery & Spoons", 220,
+     "Conventional plastic", "No", "No", "High", "Explicitly conventional/non-organic",
+     "Single-use polystyrene plastic spoons in polythene pack."),
+    ("SV Bazaar", "Cotton Kitchen Apron", "SV Eco", "Fashion", "Apparel & Textiles", 1350,
      "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Breathable natural cotton kitchen apron with deep dual utility pockets."),
-    ("SV Bazaar", "Recycled Fiber Kitchen Scrub Sponges (4 Pack)", "SV Eco", "Cleaning", "Dishwashing", 460,
+     "Natural cotton kitchen cooking apron with front pockets."),
+    ("SV Bazaar", "Cellulose Scrub Sponges", "SV Eco", "Cleaning", "Dishwashing", 460,
      "Recycled material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Plant-cellulose and coconut-husk non-scratch kitchen scrubbing pads."),
-    ("SV Bazaar", "Synthetic Nylon Scouring Sponges (4 Pack)", "SparkleQuick", "Cleaning", "Dishwashing", 240,
+     "Biodegradable plant-cellulose and coconut-husk dish pads."),
+    ("SV Bazaar", "Nylon Scrub Sponges", "SparkleQuick", "Cleaning", "Dishwashing", 240,
      "Conventional plastic", "Yes", "No", "High", "Explicitly conventional/non-organic",
-     "Conventional petroleum-foam kitchen sponges releasing synthetic microfibers."),
+     "Synthetic petroleum-foam dishwashing sponges."),
 
     # ==================== 6. Green Home Solutions Pakistan (10) ====================
-    ("Green Home Solutions Pakistan", "New Zealand Wool Laundry Dryer Balls (6 Pack)", "Green Home", "Laundry", "Laundry Care", 1450,
+    ("Green Home Solutions Pakistan", "Wool Dryer Balls", "Green Home", "Laundry", "Laundry Care", 1450,
      "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Reusable chemical-free felted wool balls that naturally soften laundry and cut drying time."),
-    ("Green Home Solutions Pakistan", "Synthetic Fragrance Dryer Sheets (80 Count)", "FreshSpin", "Laundry", "Laundry Care", 680,
+     "Reusable pure wool balls that naturally soften laundry."),
+    ("Green Home Solutions Pakistan", "Scented Dryer Sheets", "FreshSpin", "Laundry", "Laundry Care", 680,
      "Mixed materials", "No", "No", "High", "Explicitly conventional/non-organic",
-     "Single-use polyester fabric softener sheets coated in synthetic fragrance chemicals."),
-    ("Green Home Solutions Pakistan", "Refillable Amber Glass Spray Bottle 500ml", "Green Home", "Cleaning", "Cleaners & Sprays", 750,
+     "Disposable synthetic fragrance fabric softener sheets."),
+    ("Green Home Solutions Pakistan", "Glass Spray Bottle", "Green Home", "Cleaning", "Cleaners & Sprays", 750,
      "Glass", "Yes", "Yes", "Low", "Not certified",
-     "Thick UV-safe glass trigger spray bottle designed for homemade or concentrated cleaners."),
-    ("Green Home Solutions Pakistan", "Bamboo Dishwashing Handle Brush + Refill Head", "Green Home", "Cleaning", "Dishwashing", 620,
+     "Refillable UV-safe amber glass trigger spray bottle."),
+    ("Green Home Solutions Pakistan", "Bamboo Dish Brush", "Green Home", "Cleaning", "Dishwashing", 620,
      "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Ergonomic bamboo pot scrub brush with natural sisal bristles and replaceable head."),
-    ("Green Home Solutions Pakistan", "Solid Castile Dishwashing Block Soap", "Green Home", "Cleaning", "Dishwashing", 540,
+     "Wooden dish scrubbing brush with natural plant bristles."),
+    ("Green Home Solutions Pakistan", "Castile Dish Soap", "Green Home", "Cleaning", "Dishwashing", 540,
      "Organic natural material", "No", "Yes", "Low", "Certified organic/sustainable",
-     "Concentrated olive-and-coconut oil dish soap bar eliminating plastic detergent bottles."),
-    ("Green Home Solutions Pakistan", "Organic Linen Reusable Kitchen Towels (3 Pack)", "Green Home", "Home & Living", "Apparel & Textiles", 1180,
+     "Zero-plastic olive oil solid dishwashing soap block."),
+    ("Green Home Solutions Pakistan", "Linen Kitchen Towels", "Green Home", "Home & Living", "Apparel & Textiles", 1180,
      "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Lint-free washable organic cotton-linen tea towels replacing disposable paper towels."),
-    ("Green Home Solutions Pakistan", "Stainless Steel Double-Edge Safety Razor", "Green Home", "Personal Care", "Razors & Grooming", 2250,
+     "Washable organic cotton-linen towels replacing paper towels."),
+    ("Green Home Solutions Pakistan", "Steel Safety Razor", "Green Home", "Personal Care", "Razors & Grooming", 2250,
      "Stainless steel", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Zero-plastic chrome-free solid steel razor built for lifelong clean shaving."),
-    ("Green Home Solutions Pakistan", "Plastic Disposable Twin-Blade Razors (5 Pack)", "QuickShave", "Personal Care", "Razors & Grooming", 390,
+     "Zero-plastic solid steel double-edge shaving razor."),
+    ("Green Home Solutions Pakistan", "Plastic Disposable Razors", "QuickShave", "Personal Care", "Razors & Grooming", 390,
      "Conventional plastic", "No", "No", "High", "Explicitly conventional/non-organic",
-     "Mixed plastic and glued-blade disposable razors in PVC blister clamshell."),
-    ("Green Home Solutions Pakistan", "Airtight Glass Pantry Jar with Acacia Lid", "Green Home", "Storage", "Food Containers", 1190,
+     "Single-use plastic twin-blade disposable razors in blister pack."),
+    ("Green Home Solutions Pakistan", "Acacia Glass Jar", "Green Home", "Storage", "Food Containers", 1190,
      "Glass", "Yes", "Yes", "Low", "Not certified",
-     "Thick clear glass dry-goods canister sealed with a sustainably harvested acacia lid."),
-    ("Green Home Solutions Pakistan", "Handwoven Cotton Woven Sofa Throw", "Green Home", "Home & Living", "Apparel & Textiles", 3250,
+     "Airtight glass canister topped with sustainable acacia wood lid."),
+    ("Green Home Solutions Pakistan", "Organic Cotton Throw", "Green Home", "Home & Living", "Apparel & Textiles", 3250,
      "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "GOTS-certified organic unbleached loom-woven cotton throw blanket."),
+     "Handwoven GOTS-certified unbleached cotton sofa throw."),
 
     # ==================== 7. WBM Home (10) ====================
-    ("WBM Home", "WBM Home Plant-Based Multi-Surface Cleaner", "WBM Home", "Cleaning", "Cleaners & Sprays", 890,
+    ("WBM Home", "Plant Surface Cleaner", "WBM Home", "Cleaning", "Cleaners & Sprays", 890,
      "Recycled plastic", "Yes", "Yes", "Medium", "Certified organic/sustainable",
-     "Biodegradable citrus-derived all-purpose cleaner bottled in 100% recycled PCR plastic."),
-    ("WBM Home", "WBM Home Eco Glass & Mirror Spray", "WBM Home", "Cleaning", "Cleaners & Sprays", 760,
+     "Biodegradable citrus multi-surface cleaner in recycled bottle."),
+    ("WBM Home", "Eco Glass Spray", "WBM Home", "Cleaning", "Cleaners & Sprays", 760,
      "Recycled plastic", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Ammonia-free streak-free natural window cleaner with plant surfactants."),
-    ("WBM Home", "Heavy Chemical Bleach Surface Cleaner", "BrightChem", "Cleaning", "Cleaners & Sprays", 450,
+     "Ammonia-free plant-based glass and mirror spray cleaner."),
+    ("WBM Home", "Bleach Surface Spray", "BrightChem", "Cleaning", "Cleaners & Sprays", 450,
      "Conventional plastic", "No", "No", "High", "Explicitly conventional/non-organic",
-     "Harsh chlorine-based spray cleaner in non-recycled virgin HDPE plastic."),
-    ("WBM Home", "WBM Home Bio-Enzymatic Laundry Liquid", "WBM Home", "Laundry", "Laundry Care", 1590,
+     "Harsh chlorine chemical surface spray in virgin plastic bottle."),
+    ("WBM Home", "Bio Laundry Liquid", "WBM Home", "Laundry", "Laundry Care", 1590,
      "Recycled plastic", "No", "Yes", "Medium", "Certified organic/sustainable",
-     "Phosphate-free plant-based liquid laundry wash gentle on skin and greywater."),
-    ("WBM Home", "Conventional Optical-Brightener Detergent", "UltraSuds", "Laundry", "Laundry Care", 950,
+     "Phosphate-free plant enzymatic liquid laundry detergent."),
+    ("WBM Home", "Chemical Laundry Detergent", "UltraSuds", "Laundry", "Laundry Care", 950,
      "Conventional plastic", "No", "No", "High", "Explicitly conventional/non-organic",
-     "Synthetic petrochemical laundry liquid packaged in thick virgin plastic jug."),
-    ("WBM Home", "WBM Himalayan Pink Salt Natural Hand Wash", "WBM Home", "Personal Care", "Soaps & Skincare", 840,
+     "Synthetic optical-brightener detergent in thick virgin plastic jug."),
+    ("WBM Home", "Himalayan Hand Wash", "WBM Home", "Personal Care", "Soaps & Skincare", 840,
      "Recycled plastic", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Sulfate-free natural mineral hand soap formulated with pure essential oils."),
-    ("WBM Home", "WBM Lavender Botanical Bar Soap (2 Pack)", "WBM Home", "Personal Care", "Soaps & Skincare", 690,
+     "Sulfate-free Himalayan pink salt natural liquid hand soap."),
+    ("WBM Home", "Lavender Soap Bar", "WBM Home", "Personal Care", "Soaps & Skincare", 690,
      "Organic natural material", "No", "Yes", "Low", "Certified organic/sustainable",
-     "Cold-process botanical soap bars wrapped in plastic-free FSC paper cartons."),
-    ("WBM Home", "WBM Plant-Derived Dishwashing Liquid", "WBM Home", "Cleaning", "Dishwashing", 720,
+     "Botanical cold-process lavender soap bar in paper box."),
+    ("WBM Home", "Plant Dish Liquid", "WBM Home", "Cleaning", "Dishwashing", 720,
      "Recycled plastic", "No", "Yes", "Medium", "Certified organic/sustainable",
-     "Biodegradable grease-cutting dish gel free from synthetic dyes and parabens."),
-    ("WBM Home", "WBM Reusable Microfiber & Bamboo Cleaning Cloths", "WBM Home", "Cleaning", "Apparel & Textiles", 640,
+     "Plant-derived biodegradable dishwashing liquid gentle on hands."),
+    ("WBM Home", "Bamboo Cleaning Cloths", "WBM Home", "Cleaning", "Apparel & Textiles", 640,
      "Recycled material", "Yes", "Yes", "Low", "Not certified",
-     "Washable high-absorbency kitchen and surface cloths woven with recycled fibers."),
-    ("WBM Home", "WBM Bamboo Handle Window Squeegee", "WBM Home", "Cleaning", "Cleaners & Sprays", 1120,
+     "Washable reusable kitchen cloths woven with recycled bamboo fiber."),
+    ("WBM Home", "Bamboo Window Squeegee", "WBM Home", "Cleaning", "Cleaners & Sprays", 1120,
      "Bamboo / wood", "Yes", "Yes", "Low", "Not certified",
-     "Natural rubber blade and smooth bamboo grip glass cleaner built for long-term reuse."),
+     "Natural rubber blade squeegee with ergonomic bamboo handle."),
 
     # ==================== 8. Central Mart (10) ====================
-    ("Central Mart", "Ceramic Matte Everyday Coffee Mug", "Central Mart", "Dining", "Cups & Mugs", 920,
+    ("Central Mart", "Ceramic Coffee Mug", "Central Mart", "Dining", "Cups & Mugs", 920,
      "Glass", "Yes", "Yes", "Low", "Not certified",
-     "Kiln-fired reusable stoneware coffee mug finished with lead-free mineral glaze."),
-    ("Central Mart", "Reusable Bamboo Fiber Coffee Mug with Lid", "Central Mart", "Kitchen Accessories", "Cups & Mugs", 1150,
+     "Kiln-fired reusable ceramic coffee mug with lead-free glaze."),
+    ("Central Mart", "Bamboo Coffee Mug", "Central Mart", "Kitchen Accessories", "Cups & Mugs", 1150,
      "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Lightweight travel coffee mug crafted from compressed organic bamboo husks."),
-    ("Central Mart", "Disposable Plastic Vending Coffee Cups (50 Pack)", "CupQuick", "Dining", "Cups & Mugs", 290,
+     "Lightweight reusable bamboo-fiber travel coffee cup with lid."),
+    ("Central Mart", "Plastic Coffee Cups", "CupQuick", "Dining", "Cups & Mugs", 290,
      "Conventional plastic", "No", "No", "High", "Explicitly conventional/non-organic",
-     "Thin single-use white polystyrene hot beverage cups."),
-    ("Central Mart", "Glass Meal Prep Bento Boxes (3 Pack)", "Central Mart", "Kitchen Accessories", "Food Containers", 2550,
+     "Single-use white polystyrene disposable hot drink cups."),
+    ("Central Mart", "Glass Bento Boxes", "Central Mart", "Kitchen Accessories", "Food Containers", 2550,
      "Glass", "Yes", "Yes", "Low", "Not certified",
-     "Oven-safe borosilicate glass food prep containers with airtight bamboo lids."),
-    ("Central Mart", "Expandable Bamboo Cutlery Drawer Box", "Central Mart", "Kitchen Accessories", "Storage & Organizers", 2350,
+     "Borosilicate glass meal prep containers with bamboo lids."),
+    ("Central Mart", "Bamboo Cutlery Tray", "Central Mart", "Kitchen Accessories", "Storage & Organizers", 2350,
      "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Sustainably harvested bamboo organizer neatly arranging spoons, forks, and knives."),
-    ("Central Mart", "Wooden Salad Fork & Spoon Server Pair", "Central Mart", "Kitchen Accessories", "Cutlery & Spoons", 790,
+     "Expandable bamboo kitchen drawer tray for cutlery and utensils."),
+    ("Central Mart", "Wooden Salad Servers", "Central Mart", "Kitchen Accessories", "Cutlery & Spoons", 790,
      "Bamboo / wood", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Hand-carved Acacia hardwood serving cutlery treated with natural mineral oil."),
-    ("Central Mart", "Under-Shelf Steel Kitchen Basket", "Central Mart", "Storage", "Storage & Organizers", 1450,
+     "Hand-carved acacia hardwood salad spoon and fork pair."),
+    ("Central Mart", "Steel Shelf Basket", "Central Mart", "Storage", "Storage & Organizers", 1450,
      "Stainless steel", "Yes", "Yes", "Low", "Not certified",
-     "Rustproof powder-coated stainless steel slide-on pantry shelf organizer."),
-    ("Central Mart", "Unbleached Cotton Dish Tea Towels (4 Pack)", "Central Mart", "Kitchen Accessories", "Apparel & Textiles", 880,
+     "Rustproof stainless steel under-shelf kitchen wire organizer."),
+    ("Central Mart", "Cotton Tea Towels", "Central Mart", "Kitchen Accessories", "Apparel & Textiles", 880,
      "Organic natural material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Highly absorbent organic herringbone cotton kitchen cloths with hanging loops."),
-    ("Central Mart", "Refillable Stainless Soap Dispenser Pump", "Central Mart", "Personal Care", "Soaps & Skincare", 1290,
+     "Absorbent unbleached organic cotton kitchen dish towels."),
+    ("Central Mart", "Steel Soap Pump", "Central Mart", "Personal Care", "Soaps & Skincare", 1290,
      "Stainless steel", "Yes", "Yes", "Low", "Not certified",
-     "Corrosion-resistant brushed steel countertop liquid soap pump for bulk refills."),
-    ("Central Mart", "Silicone & Bamboo Reusable Straws Set", "Central Mart", "Kitchen Accessories", "Straws", 650,
+     "Refillable brushed stainless steel liquid soap dispenser bottle."),
+    ("Central Mart", "Silicone Straws Set", "Central Mart", "Kitchen Accessories", "Straws", 650,
      "Mixed materials", "Yes", "Depends", "Low", "Not certified",
-     "Soft-tip reusable drinking straws stored in a pocket travel capsule."),
+     "Flexible reusable drinking straws inside pocket travel case."),
 
     # ==================== 9. VSmart.pk (10) ====================
-    ("VSmart.pk", "Double-Wall Vacuum Steel Flask 1000ml", "VSmart", "Kitchen Accessories", "Bottles & Flasks", 3450,
+    ("VSmart.pk", "Steel Water Bottle", "VSmart", "Kitchen Accessories", "Bottles & Flasks", 2400,
+     "Stainless steel", "Yes", "Yes", "Low", "Not certified",
+     "Food-grade reusable stainless steel everyday water bottle."),
+    ("VSmart.pk", "Vacuum Steel Flask", "VSmart", "Kitchen Accessories", "Bottles & Flasks", 3450,
      "Stainless steel", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "BPA-free 18/8 stainless steel insulated flask keeping drinks hot 12h or cold 24h."),
-    ("VSmart.pk", "Hammered Pure Copper Hydration Bottle", "VSmart", "Kitchen Accessories", "Bottles & Flasks", 2950,
+     "Double-wall insulated stainless steel thermal vacuum water flask."),
+    ("VSmart.pk", "Copper Water Bottle", "VSmart", "Kitchen Accessories", "Bottles & Flasks", 2950,
      "Stainless steel", "Yes", "Yes", "Low", "Not certified",
-     "Reusable pure metal water vessel crafted without internal plastic epoxy coatings."),
-    ("VSmart.pk", "Single-Use Bottled Drinking Water Pack", "ClearDrop", "Kitchen Accessories", "Bottles & Flasks", 250,
+     "Hammered reusable pure metal hydration vessel without plastic liner."),
+    ("VSmart.pk", "Plastic Water Bottle", "ClearDrop", "Kitchen Accessories", "Bottles & Flasks", 250,
      "Conventional plastic", "No", "Depends", "High", "Explicitly conventional/non-organic",
-     "Pack of six disposable virgin PET plastic water bottles wrapped in shrink film."),
-    ("VSmart.pk", "Insulated Steel Travel Coffee Mug 450ml", "VSmart", "Dining", "Cups & Mugs", 2150,
+     "Pack of disposable virgin PET plastic drinking water bottles."),
+    ("VSmart.pk", "Steel Coffee Tumbler", "VSmart", "Dining", "Cups & Mugs", 2150,
      "Stainless steel", "Yes", "Yes", "Low", "Not certified",
-     "Spill-proof stainless commuter coffee tumbler replacing hundreds of takeaway cups."),
-    ("VSmart.pk", "Borosilicate Glass Water Pitcher 1.5L", "VSmart", "Dining", "Bottles & Flasks", 1950,
+     "Insulated stainless steel commuter mug replacing disposable cups."),
+    ("VSmart.pk", "Glass Water Pitcher", "VSmart", "Dining", "Bottles & Flasks", 1950,
      "Glass", "Yes", "Yes", "Low", "Not certified",
-     "Recyclable heat-resistant dining table carafe with fitted stainless filter lid."),
-    ("VSmart.pk", "Rotating Stainless Steel Spice Jar Carousel", "VSmart", "Kitchen Accessories", "Storage & Organizers", 3200,
+     "Heat-resistant glass dining water carafe with stainless lid."),
+    ("VSmart.pk", "Steel Spice Rack", "VSmart", "Kitchen Accessories", "Storage & Organizers", 3200,
      "Mixed materials", "Yes", "Yes", "Low", "Not certified",
-     "Sixteen refillable glass spice jars mounted on a stainless steel countertop rack."),
-    ("VSmart.pk", "Titanium Reusable Travel Spork & Chopsticks", "VSmart", "Kitchen Accessories", "Cutlery & Spoons", 1650,
+     "Refillable glass spice jars on a steel rotating rack."),
+    ("VSmart.pk", "Metal Travel Cutlery", "VSmart", "Kitchen Accessories", "Cutlery & Spoons", 1650,
      "Stainless steel", "Yes", "Yes", "Low", "Not certified",
-     "Ultralight corrosion-proof metal camping and office utensil kit."),
-    ("VSmart.pk", "Telescopic Reusable Metal Drinking Straw", "VSmart", "Kitchen Accessories", "Straws", 580,
+     "Reusable lightweight stainless steel spork and chopsticks kit."),
+    ("VSmart.pk", "Metal Telescopic Straw", "VSmart", "Kitchen Accessories", "Straws", 580,
      "Stainless steel", "Yes", "Yes", "Low", "Not certified",
-     "Pocket-sized stainless steel keychain straw with collapsible brush."),
-    ("VSmart.pk", "Insulated Stainless Food Thermos 600ml", "VSmart", "Kitchen Accessories", "Food Containers", 2850,
+     "Pocket stainless steel collapsible straw with cleaning brush."),
+    ("VSmart.pk", "Steel Food Thermos", "VSmart", "Kitchen Accessories", "Food Containers", 2850,
      "Stainless steel", "Yes", "Yes", "Low", "Not certified",
-     "Wide-mouth vacuum steel soup and lunch jar keeping meals warm plastic-free."),
-    ("VSmart.pk", "Stackable Glass Fridge Storage Containers", "VSmart", "Storage", "Food Containers", 2400,
-     "Glass", "Yes", "Yes", "Low", "Not certified",
-     "Set of four recyclable glass fridge crisper boxes eliminating plastic Tupperware."),
+     "Wide-mouth insulated stainless lunch jar keeping food warm."),
 
     # ==================== 10. EcoPak Pakistan (10) ====================
-    ("EcoPak Pakistan", "Compostable Double-Wall Kraft Coffee Cups (50 Pack)", "EcoPak", "Dining", "Cups & Mugs", 980,
+    ("EcoPak Pakistan", "Paper Coffee Cups", "EcoPak", "Dining", "Cups & Mugs", 980,
      "Recycled material", "No", "Yes", "Low", "Certified organic/sustainable",
-     "PLA-lined unbleached kraft hot coffee cups engineered for zero-plastic composting."),
-    ("EcoPak Pakistan", "Biodegradable Unbleached Paper Straws (100 Pack)", "EcoPak", "Dining", "Straws", 420,
+     "Compostable double-wall unbleached kraft paper coffee cups."),
+    ("EcoPak Pakistan", "Paper Straws", "EcoPak", "Dining", "Straws", 420,
      "Organic natural material", "No", "Yes", "Low", "Certified organic/sustainable",
-     "Three-ply food-grade sturdy kraft paper drinking straws safe for cold beverages."),
-    ("EcoPak Pakistan", "Single-Use Colored Plastic Straws (100 Pack)", "SipFast", "Dining", "Straws", 160,
+     "Biodegradable three-ply sturdy kraft paper drinking straws."),
+    ("EcoPak Pakistan", "Plastic Straws", "SipFast", "Dining", "Straws", 160,
      "Conventional plastic", "No", "No", "High", "Explicitly conventional/non-organic",
-     "Conventional disposable polypropylene drinking straws sealed in plastic."),
-    ("EcoPak Pakistan", "Birchwood Wooden Coffee Stirrers & Spoons", "EcoPak", "Dining", "Cutlery & Spoons", 480,
+     "Single-use conventional polypropylene plastic drinking straws."),
+    ("EcoPak Pakistan", "Birchwood Cutlery", "EcoPak", "Dining", "Cutlery & Spoons", 480,
      "Bamboo / wood", "No", "Yes", "Low", "Certified organic/sustainable",
-     "Smooth chemical-free compostable wooden spoons and drink stirrers in bulk paper box."),
-    ("EcoPak Pakistan", "Bagasse Compostable Meal Clam-Boxes (25 Pack)", "EcoPak", "Dining", "Food Containers", 1250,
+     "Smooth chemical-free compostable birchwood spoons, forks, and knives."),
+    ("EcoPak Pakistan", "Bagasse Meal Boxes", "EcoPak", "Dining", "Food Containers", 1250,
      "Organic natural material", "No", "Yes", "Low", "Certified organic/sustainable",
-     "Molded sugarcane pulp takeaway food boxes safe for hot and oily food."),
-    ("EcoPak Pakistan", "Plastic Clamshell Takeaway Food Boxes (25 Pack)", "QuickBox", "Dining", "Food Containers", 520,
+     "Molded sugarcane fiber compostable takeaway food clamshell boxes."),
+    ("EcoPak Pakistan", "Plastic Meal Boxes", "QuickBox", "Dining", "Food Containers", 520,
      "Conventional plastic", "No", "No", "High", "Explicitly conventional/non-organic",
-     "Conventional petroleum-based disposable plastic food containers."),
-    ("EcoPak Pakistan", "Unbleached Kraft Twist-Handle Bags (25 Pack)", "EcoPak", "Shopping", "Reusable Bags", 850,
+     "Conventional disposable petroleum-plastic takeaway meal boxes."),
+    ("EcoPak Pakistan", "Paper Bags", "EcoPak", "Shopping", "Reusable Bags", 850,
      "Recycled material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "Thick 100% recycled brown kraft gift and shopping carrier bags."),
-    ("EcoPak Pakistan", "Compostable Bagasse Compartment Plates (25 Pack)", "EcoPak", "Dining", "Plates & Bowls", 920,
+     "Thick 100% recycled unbleached kraft twist-handle paper bags."),
+    ("EcoPak Pakistan", "Bagasse Meal Plates", "EcoPak", "Dining", "Plates & Bowls", 920,
      "Organic natural material", "No", "Yes", "Low", "Certified organic/sustainable",
-     "Biodegradable 3-compartment sugarcane plates replacing thermocol dinner trays."),
-    ("EcoPak Pakistan", "Corrugated Recycled E-Commerce Shipping Boxes (20 Pack)", "EcoPak", "Storage", "Paper & Packaging", 1750,
+     "Biodegradable compartment sugarcane plates replacing foam trays."),
+    ("EcoPak Pakistan", "Kraft Shipping Boxes", "EcoPak", "Storage", "Paper & Packaging", 1750,
      "Recycled material", "Yes", "Yes", "Low", "Certified organic/sustainable",
-     "100% recycled post-consumer cardboard mailing boxes with recyclable paper tape."),
-    ("EcoPak Pakistan", "Brown Recycled Kraft Bakery & Sandwich Boxes", "EcoPak", "Kitchen Accessories", "Paper & Packaging", 1100,
+     "Corrugated 100% recycled cardboard e-commerce mailing boxes."),
+    ("EcoPak Pakistan", "Kraft Bakery Boxes", "EcoPak", "Kitchen Accessories", "Paper & Packaging", 1100,
      "Recycled material", "No", "Yes", "Low", "Certified organic/sustainable",
-     "Unbleached plastic-window-free kraft pastry and sandwich boxes."),
+     "Plastic-window-free recycled kraft paper pastry boxes."),
 ]
 
 
@@ -630,33 +737,117 @@ def build_product_text(row: dict) -> str:
     return ". ".join(p for p in parts if p)
 
 
+def _get_or_create_vendor_user(s: dict) -> str:
+    """Finds an existing auth user by email or creates an approved vendor account."""
+    email = s["email"].lower()
+    user_id = None
+
+    # 1. Check auth.users first via admin.list_users
+    try:
+        resp = supabase.auth.admin.list_users()
+        users = resp.users if hasattr(resp, "users") else resp
+        for u in (users or []):
+            if (getattr(u, "email", "") or "").lower() == email:
+                user_id = u.id
+                break
+    except Exception:
+        pass
+
+    # 2. Create auth user if not present
+    if user_id is None:
+        created = supabase.auth.admin.create_user({
+            "email": email,
+            "password": s["password"],
+            "email_confirm": True,
+            "user_metadata": {
+                "name": s["owner_name"],
+                "role": "vendor",
+                "contact_number": s["contact_number"],
+            },
+        })
+        user_id = created.user.id
+    else:
+        # Ensure password & metadata match credentials table if re-run
+        try:
+            supabase.auth.admin.update_user_by_id(
+                user_id,
+                {
+                    "password": s["password"],
+                    "email_confirm": True,
+                    "user_metadata": {
+                        "name": s["owner_name"],
+                        "role": "vendor",
+                        "contact_number": s["contact_number"],
+                    },
+                },
+            )
+        except Exception:
+            pass
+
+    # 3. Upsert profile as approved vendor
+    supabase.table("profiles").upsert({
+        "id": user_id,
+        "name": s["owner_name"],
+        "email": email,
+        "role": "vendor",
+        "vendor_status": "approved",
+        "contact_number": s["contact_number"],
+        "rejection_reason": None,
+        "profile_completed": True,
+        "onboarding_completed": True,
+    }).execute()
+
+    return user_id
+
+
 def seed_all():
-    print(f"Prepared {len(STORES)} stores and {len(PRODUCTS)} products.")
     assert len(STORES) == 10
     assert len(PRODUCTS) == 100
+    for item in PRODUCTS:
+        words = item[1].split()
+        assert 1 <= len(words) <= 3, f"Name exceeds 3 words: {item[1]}"
 
-    # 1. Fetch existing stores to avoid duplicates if re-run
-    existing_stores = {
-        r["name"]: r["id"]
-        for r in (supabase.table("stores").select("id, name").execute().data or [])
-    }
+    print(f"Verified {len(STORES)} stores and {len(PRODUCTS)} short-named products (max 3 words).\n")
+
+    # ------------------------------------------------------------------
+    # 1. Cleanly replace any old seeded rows for these 10 store names
+    #    (Never touches user-created stores like 'Eco pak')
+    # ------------------------------------------------------------------
+    seed_store_names = [s["name"] for s in STORES]
+    existing_rows = supabase.table("stores").select("id, name").in_("name", seed_store_names).execute().data or []
+    existing_store_by_name: dict[str, str] = {}
+
+    for old in existing_rows:
+        old_id = old["id"]
+        old_name = old["name"]
+        if old_name not in existing_store_by_name:
+            existing_store_by_name[old_name] = old_id
+        # Remove old seed products for this store so long-named items don't linger
+        old_prods = supabase.table("products").select("id").eq("store_id", old_id).execute().data or []
+        for p in old_prods:
+            try:
+                supabase.table("products").delete().eq("id", p["id"]).execute()
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------
+    # 2. Create/link 10 Vendor accounts + 10 Stores + 10 Vendor Applications
+    # ------------------------------------------------------------------
     store_ids: dict[str, str] = {}
 
     for idx, s in enumerate(STORES):
-        if s["name"] in existing_stores:
-            store_ids[s["name"]] = existing_stores[s["name"]]
-            print(f"Store exists, reusing: {s['name']}")
-            continue
-
+        vendor_id = _get_or_create_vendor_user(s)
         img_url = upload_seed_image(
             bucket="store-images",
             key=slugify(s["name"]),
-            query=s["img_query"],
+            specific_query=s["img_query"],
+            pool_query=s["img_query"],
             fallback_title=s["name"],
             fallback_sub=s["store_type"].upper(),
             index=idx,
         )
-        payload = {
+
+        store_payload = {
             "name": s["name"],
             "image_url": img_url,
             "store_type": s["store_type"],
@@ -667,19 +858,46 @@ def seed_all():
             "website": s["website"],
             "opening_hours": s["opening_hours"],
             "description": s["description"],
+            "vendor_id": vendor_id,
             "is_approved": True,
         }
-        row = supabase.table("stores").insert(payload).execute().data[0]
-        store_ids[s["name"]] = row["id"]
-        print(f"Created store ({s['store_type']}): {s['name']}")
 
-    # 2. Fetch existing products to avoid duplicates if re-run
+        if s["name"] in existing_store_by_name:
+            store_id = existing_store_by_name[s["name"]]
+            supabase.table("stores").update(store_payload).eq("id", store_id).execute()
+        else:
+            row = supabase.table("stores").insert(store_payload).execute().data[0]
+            store_id = row["id"]
+
+        store_ids[s["name"]] = store_id
+
+        # Upsert/replace approved vendor_applications row so Admin -> Vendors shows all 10
+        supabase.table("vendor_applications").delete().eq("user_id", vendor_id).execute()
+        supabase.table("vendor_applications").insert({
+            "user_id": vendor_id,
+            "owner_name": s["owner_name"],
+            "email": s["email"].lower(),
+            "contact_number": s["contact_number"],
+            "store_name": s["name"],
+            "store_address": s["address"] or (s["website"] or "Online Store"),
+            "store_description": s["description"],
+            "store_type": s["store_type"],
+            "store_image_url": img_url,
+            "status": "approved",
+            "store_id": store_id,
+        }).execute()
+
+        print(f"Vendor + Store ready ({s['store_type']}): {s['name']} -> {s['email']}")
+
+    # ------------------------------------------------------------------
+    # 3. Insert all 100 short-named products with dynamic Eco-Score + photos
+    # ------------------------------------------------------------------
     existing_products = {
         (r["store_id"], r["name"])
         for r in (supabase.table("products").select("store_id, name").execute().data or [])
     }
 
-    inserted_rows = []
+    inserted_count = 0
     for idx, item in enumerate(PRODUCTS):
         (
             store_name,
@@ -698,15 +916,15 @@ def seed_all():
         store_id = store_ids[store_name]
 
         if (store_id, name) in existing_products:
-            print(f"  Skipping existing product: {name}")
             continue
 
         eco_score = calculate_eco_score(material, reusable, recyclable, packaging, certification)
-        query = _QUERY_BY_PRODUCT_TYPE.get(product_type, "eco friendly product")
+        pool_query = _QUERY_BY_PRODUCT_TYPE.get(product_type, "eco friendly product")
         img_url = upload_seed_image(
             bucket="product-images",
             key=f"{slugify(store_name)}_{slugify(name)}",
-            query=query,
+            specific_query=name,
+            pool_query=pool_query,
             fallback_title=name,
             fallback_sub=f"{product_type} · Eco {eco_score}",
             index=idx,
@@ -728,11 +946,13 @@ def seed_all():
             "certification": certification,
             "eco_score": eco_score,
         }
-        inserted = supabase.table("products").insert(payload).execute().data[0]
-        inserted_rows.append(inserted)
-        print(f"  [{len(inserted_rows)}/100] Added: {name} | {category} | {product_type} | Eco {eco_score}")
+        supabase.table("products").insert(payload).execute()
+        inserted_count += 1
+        print(f"  [{inserted_count}/100] {name} | {category} | {product_type} | Eco {eco_score}")
 
-    # 3. Generate & save MiniLM embeddings for any product missing an embedding
+    # ------------------------------------------------------------------
+    # 4. Generate & save MiniLM embeddings for any product missing an embedding
+    # ------------------------------------------------------------------
     missing_rows = (
         supabase.table("products")
         .select("id, name, category, description")
@@ -748,7 +968,13 @@ def seed_all():
             supabase.table("products").update({"embedding": vector}).eq("id", row["id"]).execute()
         print("All embeddings saved!")
 
-    print("\nSeed complete!")
+    print("\n" + "=" * 72)
+    print("SEEDED VENDOR LOGIN CREDENTIALS (10 Stores = 6 Physical + 4 Online)")
+    print("=" * 72)
+    for s in STORES:
+        print(f"{s['name']:<30} | {s['store_type']:<8} | {s['email']:<26} | {s['password']}")
+    print("=" * 72)
+    print("Seed complete!")
 
 
 if __name__ == "__main__":

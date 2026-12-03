@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/widgets/double_back_exit_scope.dart';
 import '../providers/admin_vendor_providers.dart';
 import '../providers/analytics_providers.dart';
 import '../providers/dashboard_providers.dart';
 import '../providers/store_list_providers.dart';
 import '../../user/providers/profile_providers.dart';
 import '../../user/widgets/rounded_bottom_nav.dart';
+import '../widgets/admin_app_drawer.dart';
 import 'admin_analytics_screen.dart';
 import 'admin_dashboard_screen.dart';
 import 'admin_stores_screen.dart';
@@ -36,6 +38,7 @@ class AdminHomeScreenState extends ConsumerState<AdminHomeScreen> {
       case 0:
         ref.invalidate(dashboardStatsProvider);
         ref.invalidate(storesOverviewProvider);
+        ref.invalidate(recentActivityProvider);
         ref.invalidate(pendingVendorCountProvider);
         ref.invalidate(storeDeletionRequestsProvider);
         break;
@@ -79,19 +82,24 @@ class AdminHomeScreenState extends ConsumerState<AdminHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: pureWhite,
-      body: SafeArea(
-        bottom: false,
-        child: IndexedStack(
-          index: selectedIndex,
-          children: tabs,
+    return DoubleBackExitScope(
+      isOnHomeTab: selectedIndex == 0,
+      onNavigateHomeTab: () => goToTab(0),
+      child: Scaffold(
+        backgroundColor: pureWhite,
+        drawer: const AdminAppDrawer(),
+        body: SafeArea(
+          bottom: false,
+          child: IndexedStack(
+            index: selectedIndex,
+            children: tabs,
+          ),
         ),
-      ),
-      bottomNavigationBar: RoundedBottomNav(
-        selectedIndex: selectedIndex,
-        onTap: goToTab,
-        items: navItems,
+        bottomNavigationBar: RoundedBottomNav(
+          selectedIndex: selectedIndex,
+          onTap: goToTab,
+          items: navItems,
+        ),
       ),
     );
   }

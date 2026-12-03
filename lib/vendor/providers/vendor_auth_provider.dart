@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/providers/auth_providers.dart';
+import '../../core/utils/form_validators.dart';
 
 class VendorRegistrationData {
   final String ownerName;
@@ -70,83 +72,164 @@ class VendorAuthNotifier extends Notifier<VendorAuthState> {
 
   SupabaseClient get supabase => Supabase.instance.client;
 
-  Future<bool> registerVendor(VendorRegistrationData data) async {
-    state = state.copyWith(isLoading: true, errorMessage: null, isRegistered: false);
-    try {
-      User? user;
+  /// Checks email, shop name, and normalized mobile number across existing
+  /// vendors, applications, stores, and user accounts before creating any user.
+  Future<({bool emailTaken, bool shopTaken, bool phoneTaken})> _checkUniqueness({
+    required String email,
+    required String shopName,
+    required String phone,
+  }) async {
+    var emailTaken = email == AdminIdentity.email.toLowerCase();
+    var shopTaken = false;
+    var phoneTaken = false;
 
-      // 1. Attempt user sign up in Supabase Auth
-      try {
-        final authResponse = await supabase.auth.signUp(
-          email: data.email.trim(),
-          password: data.password,
-          data: {
-            'name': data.ownerName.trim(),
-            'role': 'vendor',
-            'contact_number': data.contactNumber.trim(),
-          },
-        );
-        user = authResponse.user;
-      } on AuthException catch (signUpErr) {
-        if (signUpErr.message.toLowerCase().contains('already registered') ||
-            signUpErr.statusCode == '422' ||
-            signUpErr.code == 'user_already_exists') {
-          // If the email is already registered, authenticate with the provided password
-          // so this user can apply for/upgrade to a vendor partner account.
-          try {
-            final signInRes = await supabase.auth.signInWithPassword(
-              email: data.email.trim(),
-              password: data.password,
-            );
-            user = signInRes.user;
-          } catch (_) {
-            throw const AuthException(
-              'An account with this email already exists. Please enter your existing account password to submit your vendor application, or sign in.',
-            );
+    try {
+      final res = await supabase.rpc(
+        'check_vendor_uniqueness',
+        params: {
+          'p_email': email,
+          'p_shop_name': shopName,
+          'p_phone': phone,
+        },
+      );
+      if (res is Map) {
+        emailTaken = emailTaken || (res['email_taken'] as bool? ?? false);
+        shopTaken = shopTaken || (res['shop_taken'] as bool? ?? false);
+        phoneTaken = phoneTaken || (res['phone_taken'] as bool? ?? false);
+      }
+    } catch (_) {
+      // Client-side fallback below still catches publicly visible records
+      // if supabase_validation_rpc.sql hasn't been executed yet.
+    }
+
+    final normPhone = FormValidators.normalizePhoneForCompare(phone);
+    final lowerShop = shopName.toLowerCase();
+
+    try {
+      final profileMatch = await supabase
+          .from('profiles')
+          .select('id')
+          .ilike('email', email)
+          .limit(1);
+      if ((profileMatch as List<dynamic>).isNotEmpty) {
+        emailTaken = true;
+      }
+
+      if (normPhone.isNotEmpty) {
+        final vendorPhones = await supabase
+            .from('profiles')
+            .select('contact_number')
+            .or('role.eq.vendor,vendor_status.in.(pending,approved)');
+        for (final row in (vendorPhones as List<dynamic>)) {
+          final existingNorm = FormValidators.normalizePhoneForCompare(
+            (row as Map<String, dynamic>)['contact_number'] as String?,
+          );
+          if (existingNorm.isNotEmpty && existingNorm == normPhone) {
+            phoneTaken = true;
+            break;
           }
-        } else {
-          rethrow;
         }
       }
 
-      if (user == null) {
-        throw Exception('User registration failed: No user returned');
+      final stores = await supabase.from('stores').select('name, phone');
+      for (final row in (stores as List<dynamic>)) {
+        final m = row as Map<String, dynamic>;
+        final existingName = ((m['name'] as String?) ?? '').trim().toLowerCase();
+        if (existingName == lowerShop) {
+          shopTaken = true;
+        }
+        if (normPhone.isNotEmpty) {
+          final existingPhone = FormValidators.normalizePhoneForCompare(m['phone'] as String?);
+          if (existingPhone.isNotEmpty && existingPhone == normPhone) {
+            phoneTaken = true;
+          }
+        }
+      }
+    } catch (_) {}
+
+    return (
+      emailTaken: emailTaken,
+      shopTaken: shopTaken,
+      phoneTaken: phoneTaken,
+    );
+  }
+
+  Future<bool> registerVendor(VendorRegistrationData data) async {
+    state = state.copyWith(isLoading: true, errorMessage: null, isRegistered: false);
+    try {
+      final cleanEmail = data.email.trim().toLowerCase();
+      final cleanOwner = data.ownerName.trim();
+      final cleanShop = data.storeName.trim();
+      final cleanPhone = data.contactNumber.trim();
+
+      final emailErr = FormValidators.validateAllowedEmail(cleanEmail);
+      if (emailErr != null) {
+        throw AuthException(emailErr);
+      }
+
+      if (cleanPhone.isEmpty) {
+        throw const AuthException('Enter mobile number.');
+      }
+      final parsedPhone = FormValidators.parseStoredPhone(cleanPhone);
+      final phoneErr = FormValidators.validatePhoneDigits(
+        parsedPhone.localDigits,
+        parsedPhone.country,
+        required: true,
+      );
+      if (phoneErr != null) {
+        throw AuthException(phoneErr);
+      }
+
+      // 0. Check Email, Shop Name, and Mobile Number BEFORE creating any auth user.
+      final conflicts = await _checkUniqueness(
+        email: cleanEmail,
+        shopName: cleanShop,
+        phone: cleanPhone,
+      );
+
+      final conflictMessages = <String>[];
+      if (conflicts.emailTaken) {
+        conflictMessages.add('this email address is already registered');
+      }
+      if (conflicts.shopTaken) {
+        conflictMessages.add('a store with this shop name already exists');
+      }
+      if (conflicts.phoneTaken) {
+        conflictMessages.add('this mobile number is already used by an existing vendor');
+      }
+      if (conflictMessages.isNotEmpty) {
+        final joined = conflictMessages.join('; ');
+        throw AuthException(
+          'Cannot register vendor: ${joined[0].toUpperCase()}${joined.substring(1)}.',
+        );
+      }
+
+      // 1. Create new user in Supabase Auth (duplicate emails are blocked above).
+      final authResponse = await supabase.auth.signUp(
+        email: cleanEmail,
+        password: data.password,
+        data: {
+          'name': cleanOwner,
+          'role': 'vendor',
+          'contact_number': cleanPhone,
+        },
+      );
+
+      final user = authResponse.user;
+      if (user == null || (user.identities != null && user.identities!.isEmpty)) {
+        throw const AuthException(
+          'Cannot register vendor: An account with this email already exists.',
+        );
       }
 
       // Ensure active session for storage uploads and table operations
       if (supabase.auth.currentSession == null) {
         try {
           await supabase.auth.signInWithPassword(
-            email: data.email.trim(),
+            email: cleanEmail,
             password: data.password,
           );
         } catch (_) {}
-      }
-
-      // Check if user already submitted a pending or approved vendor application
-      final existingAppRows = await supabase
-          .from('vendor_applications')
-          .select('id, status, rejection_reason')
-          .eq('user_id', user.id)
-          .order('created_at', ascending: false)
-          .limit(1);
-      final existingAppList = existingAppRows as List<dynamic>;
-      final existingApp = existingAppList.isNotEmpty
-          ? existingAppList.first as Map<String, dynamic>
-          : null;
-
-      if (existingApp != null) {
-        final status = existingApp['status'] as String? ?? 'pending';
-        if (status == 'pending') {
-          state = state.copyWith(
-            isLoading: false,
-            isRegistered: true,
-            vendorStatus: 'pending',
-          );
-          return true;
-        } else if (status == 'approved') {
-          throw const AuthException('Your vendor account is already approved! Please sign in to access your vendor dashboard.');
-        }
       }
 
       // 2. Upload store image to store-images bucket with fallback
@@ -167,24 +250,25 @@ class VendorAuthNotifier extends Notifier<VendorAuthState> {
       // 3. Upsert profile with vendor role & pending status
       await supabase.from('profiles').upsert({
         'id': user.id,
-        'name': data.ownerName.trim(),
-        'email': data.email.trim(),
+        'name': cleanOwner,
+        'email': cleanEmail,
         'role': 'vendor',
         'vendor_status': 'pending',
-        'contact_number': data.contactNumber.trim(),
+        'contact_number': cleanPhone,
         'profile_completed': true,
         'onboarding_completed': true,
       });
 
       // 4. Create the store record marked as not approved yet
       final storeRow = await supabase.from('stores').insert({
-        'name': data.storeName.trim(),
+        'name': cleanShop,
         'image_url': imageUrl,
         'store_type': data.storeType,
-        'address': data.storeAddress.trim(),
+        'address': data.storeType == 'physical' ? data.storeAddress.trim() : null,
+        'website': data.storeType == 'online' ? data.storeAddress.trim() : null,
         'latitude': data.latitude,
         'longitude': data.longitude,
-        'phone': data.contactNumber.trim(),
+        'phone': cleanPhone,
         'description': data.storeDescription?.trim(),
         'category': data.storeCategory,
         'vendor_id': user.id,
@@ -196,10 +280,10 @@ class VendorAuthNotifier extends Notifier<VendorAuthState> {
       // 5. Create the vendor application record for Admin review
       await supabase.from('vendor_applications').insert({
         'user_id': user.id,
-        'owner_name': data.ownerName.trim(),
-        'email': data.email.trim(),
-        'contact_number': data.contactNumber.trim(),
-        'store_name': data.storeName.trim(),
+        'owner_name': cleanOwner,
+        'email': cleanEmail,
+        'contact_number': cleanPhone,
+        'store_name': cleanShop,
         'store_address': data.storeAddress.trim(),
         'store_description': data.storeDescription?.trim(),
         'store_category': data.storeCategory,
@@ -216,9 +300,13 @@ class VendorAuthNotifier extends Notifier<VendorAuthState> {
       );
       return true;
     } on AuthException catch (e) {
+      final lower = e.message.toLowerCase();
+      final msg = (lower.contains('already registered') || e.code == 'user_already_exists')
+          ? 'Cannot register vendor: This email address already exists.'
+          : e.message;
       state = state.copyWith(
         isLoading: false,
-        errorMessage: e.message,
+        errorMessage: msg,
         isRegistered: false,
       );
       return false;

@@ -303,12 +303,41 @@ class ScanScreenState extends ConsumerState<ScanScreen> {
   List<String> productChips(ProductDetail product) {
     final chips = <String>[];
     final material = product.material.trim();
-    if (material.isNotEmpty && material.toLowerCase() != 'unknown') chips.add(material);
-    final reusable = product.reusable.toLowerCase();
-    if (reusable == 'yes') chips.add('Reusable');
-    if (reusable == 'no') chips.add('Not reusable');
-    final certification = product.certification.toLowerCase();
-    if (certification.contains('certified') && !certification.startsWith('not')) chips.add('Certified');
+    chips.add(material.isEmpty ? 'Material: Unknown' : material);
+
+    final reusable = product.reusable.trim().toLowerCase();
+    if (reusable == 'yes') {
+      chips.add('Reusable');
+    } else if (reusable == 'no') {
+      chips.add('Single-use');
+    }
+
+    final recyclable = product.recyclable.trim().toLowerCase();
+    if (recyclable == 'yes') {
+      chips.add('Recyclable');
+    } else if (recyclable == 'depends') {
+      chips.add('Recycle depends');
+    } else if (recyclable == 'no') {
+      chips.add('Not recyclable');
+    }
+
+    final packaging = product.packaging.trim().toLowerCase();
+    if (packaging == 'low') {
+      chips.add('Low packaging');
+    } else if (packaging == 'medium') {
+      chips.add('Medium packaging');
+    } else if (packaging == 'high') {
+      chips.add('High packaging');
+    }
+
+    final cert = product.certification.trim().toLowerCase();
+    if (cert.contains('certified') && !cert.startsWith('not')) {
+      chips.add('Eco certified');
+    } else if (cert.contains('conventional')) {
+      chips.add('Non-organic');
+    } else if (cert == 'not certified') {
+      chips.add('Not certified');
+    }
     return chips;
   }
 

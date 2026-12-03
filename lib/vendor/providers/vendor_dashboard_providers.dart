@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../admin/models/product.dart';
 import '../../admin/models/store.dart';
+import '../../core/utils/form_validators.dart';
 
 SupabaseClient get _supabase => Supabase.instance.client;
 
@@ -77,6 +78,46 @@ class VendorStoreController {
     } catch (_) {}
   }
 
+  Future<void> _ensureStoreUnique({
+    required String name,
+    String? phone,
+    String? excludeStoreId,
+  }) async {
+    final cleanName = name.trim();
+    final cleanPhone = (phone ?? '').trim();
+    var shopTaken = false;
+    var phoneTaken = false;
+
+    try {
+      final rpc = await _supabase.rpc('check_store_uniqueness', params: {
+        'p_shop_name': cleanName,
+        'p_phone': cleanPhone.isEmpty ? null : cleanPhone,
+        'p_exclude_store_id': excludeStoreId,
+      });
+      if (rpc is Map) {
+        shopTaken = rpc['shop_taken'] as bool? ?? false;
+        phoneTaken = rpc['phone_taken'] as bool? ?? false;
+      }
+    } catch (_) {}
+
+    final stores = await _supabase.from('stores').select('id, name, phone');
+    final normPhone = FormValidators.normalizePhoneForCompare(cleanPhone);
+    for (final row in (stores as List<dynamic>)) {
+      final m = row as Map<String, dynamic>;
+      if (excludeStoreId != null && m['id'] == excludeStoreId) continue;
+      if (((m['name'] as String?) ?? '').trim().toLowerCase() == cleanName.toLowerCase()) {
+        shopTaken = true;
+      }
+      if (normPhone.isNotEmpty &&
+          FormValidators.normalizePhoneForCompare(m['phone'] as String?) == normPhone) {
+        phoneTaken = true;
+      }
+    }
+
+    if (shopTaken) throw Exception('A store with this name already exists.');
+    if (phoneTaken) throw Exception('This mobile number is already used by another store.');
+  }
+
   /// Creates a new store for the currently authenticated vendor.
   Future<void> createStore({
     required File imageFile,
@@ -92,6 +133,8 @@ class VendorStoreController {
   }) async {
     final userId = _supabase.auth.currentUser?.id;
     if (userId == null) throw Exception('No authenticated vendor found');
+
+    await _ensureStoreUnique(name: name, phone: phone);
 
     final ext = imageFile.path.split('.').last;
     final fileName = 'store_${userId}_${DateTime.now().millisecondsSinceEpoch}.$ext';
@@ -133,6 +176,8 @@ class VendorStoreController {
     String? description,
     File? newImageFile,
   }) async {
+    await _ensureStoreUnique(name: name, phone: phone, excludeStoreId: storeId);
+
     String? imageUrl;
     if (newImageFile != null) {
       final ext = newImageFile.path.split('.').last;

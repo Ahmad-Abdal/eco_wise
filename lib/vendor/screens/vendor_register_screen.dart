@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../core/constants/categories.dart';
+import '../../core/utils/form_validators.dart';
+import '../../core/widgets/country_phone_field.dart';
 import '../../admin/screens/pick_location_screen.dart';
 import '../../user/screens/sign_in_screen.dart';
 import '../providers/vendor_auth_provider.dart';
@@ -38,10 +40,21 @@ class VendorRegisterScreenState extends ConsumerState<VendorRegisterScreen> {
   final storeDescriptionController = TextEditingController();
 
   String storeType = 'physical'; // 'physical' or 'online'
+  CountryDialCode selectedCountry = FormValidators.defaultCountry;
   String? selectedCategory;
   File? storeImage;
   PickedLocation? pickedLocation;
   bool obscurePassword = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(vendorAuthNotifierProvider.notifier).reset();
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -107,6 +120,7 @@ class VendorRegisterScreenState extends ConsumerState<VendorRegisterScreen> {
   }
 
   Future<void> handleRegister() async {
+    FocusManager.instance.primaryFocus?.unfocus();
     if (!formKey.currentState!.validate()) return;
 
     if (storeImage == null) {
@@ -125,14 +139,17 @@ class VendorRegisterScreenState extends ConsumerState<VendorRegisterScreen> {
 
     final data = VendorRegistrationData(
       ownerName: ownerNameController.text.trim(),
-      email: emailController.text.trim(),
+      email: emailController.text.trim().toLowerCase(),
       password: passwordController.text,
-      contactNumber: contactNumberController.text.trim(),
+      contactNumber: FormValidators.formatPhoneWithCode(
+        selectedCountry,
+        contactNumberController.text,
+      ),
       storeName: storeNameController.text.trim(),
       storeType: storeType,
       storeAddress: storeAddressController.text.trim(),
-      latitude: pickedLocation?.latitude,
-      longitude: pickedLocation?.longitude,
+      latitude: storeType == 'physical' ? pickedLocation?.latitude : null,
+      longitude: storeType == 'physical' ? pickedLocation?.longitude : null,
       storeCategory: selectedCategory!,
       storeDescription: storeDescriptionController.text.trim().isEmpty
           ? null
@@ -157,7 +174,9 @@ class VendorRegisterScreenState extends ConsumerState<VendorRegisterScreen> {
           content: Text(error),
           backgroundColor: Colors.redAccent,
           duration: const Duration(seconds: 4),
-          action: error.contains('already exists')
+          action: (error.contains('email address is already registered') ||
+                  error.contains('Account with this email already exists') ||
+                  error.contains('email already exists'))
               ? SnackBarAction(
                   label: 'Sign In',
                   textColor: Colors.white,
@@ -167,7 +186,7 @@ class VendorRegisterScreenState extends ConsumerState<VendorRegisterScreen> {
                       context,
                       MaterialPageRoute(
                         builder: (context) => SignInScreen(
-                          prefillEmail: emailController.text.trim(),
+                          prefillEmail: emailController.text.trim().toLowerCase(),
                         ),
                       ),
                     );
@@ -232,26 +251,29 @@ class VendorRegisterScreenState extends ConsumerState<VendorRegisterScreen> {
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: ownerNameController,
+                  textInputAction: TextInputAction.next,
                   style: const TextStyle(color: textDark),
                   decoration: buildInputDecoration(label: 'Full Name', icon: Icons.person_outline),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter your full name' : null,
+                  validator: (v) => FormValidators.validatePersonName(v),
                 ),
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: emailController,
                   keyboardType: TextInputType.emailAddress,
+                  textInputAction: TextInputAction.next,
                   style: const TextStyle(color: textDark),
-                  decoration: buildInputDecoration(label: 'Email Address', icon: Icons.email_outlined),
-                  validator: (v) {
-                    if (v == null || v.trim().isEmpty) return 'Enter your email address';
-                    if (!v.contains('@') || !v.contains('.')) return 'Enter a valid email address';
-                    return null;
-                  },
+                  decoration: buildInputDecoration(
+                    label: 'Email Address',
+                    hint: 'vendor@ecowise.pk or you@gmail.com',
+                    icon: Icons.email_outlined,
+                  ),
+                  validator: (v) => FormValidators.validateAllowedEmail(v),
                 ),
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: passwordController,
                   obscureText: obscurePassword,
+                  textInputAction: TextInputAction.next,
                   style: const TextStyle(color: textDark),
                   decoration: buildInputDecoration(
                     label: 'Password',
@@ -264,15 +286,15 @@ class VendorRegisterScreenState extends ConsumerState<VendorRegisterScreen> {
                       onPressed: () => setState(() => obscurePassword = !obscurePassword),
                     ),
                   ),
-                  validator: (v) => (v == null || v.length < 6) ? 'Password must be at least 6 characters' : null,
+                  validator: (v) => FormValidators.validatePassword(v),
                 ),
                 const SizedBox(height: 14),
-                TextFormField(
+                CountryPhoneField(
                   controller: contactNumberController,
-                  keyboardType: TextInputType.phone,
-                  style: const TextStyle(color: textDark),
-                  decoration: buildInputDecoration(label: 'Contact Number', icon: Icons.phone_outlined),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter contact phone number' : null,
+                  selectedCountry: selectedCountry,
+                  onCountryChanged: (c) => setState(() => selectedCountry = c),
+                  label: 'Mobile Number',
+                  required: true,
                 ),
                 const SizedBox(height: 28),
 
@@ -321,9 +343,10 @@ class VendorRegisterScreenState extends ConsumerState<VendorRegisterScreen> {
 
                 TextFormField(
                   controller: storeNameController,
+                  textInputAction: TextInputAction.next,
                   style: const TextStyle(color: textDark),
                   decoration: buildInputDecoration(label: 'Shop / Store Name', icon: Icons.storefront_outlined),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter store name' : null,
+                  validator: (v) => FormValidators.validateShopName(v),
                 ),
                 const SizedBox(height: 14),
 
@@ -435,9 +458,11 @@ class VendorRegisterScreenState extends ConsumerState<VendorRegisterScreen> {
                 // Store Address / Location
                 TextFormField(
                   controller: storeAddressController,
+                  keyboardType: storeType == 'online' ? TextInputType.url : TextInputType.streetAddress,
                   style: const TextStyle(color: textDark),
                   decoration: buildInputDecoration(
                     label: storeType == 'physical' ? 'Store Address' : 'Website / Online Store URL',
+                    hint: storeType == 'physical' ? 'Enter address or tap map icon' : 'https://yourstore.pk',
                     icon: storeType == 'physical' ? Icons.location_on_outlined : Icons.link_rounded,
                     suffixIcon: storeType == 'physical'
                         ? IconButton(
@@ -447,9 +472,15 @@ class VendorRegisterScreenState extends ConsumerState<VendorRegisterScreen> {
                           )
                         : null,
                   ),
-                  validator: (v) => (v == null || v.trim().isEmpty)
-                      ? (storeType == 'physical' ? 'Enter physical address' : 'Enter online store URL')
-                      : null,
+                  validator: (v) {
+                    if (storeType == 'online') {
+                      return FormValidators.validateUrl(v, required: true);
+                    }
+                    final trimmed = (v ?? '').trim();
+                    if (trimmed.isEmpty) return 'Enter physical address';
+                    if (trimmed.length < 5) return 'Enter a complete store address';
+                    return null;
+                  },
                 ),
                 const SizedBox(height: 14),
 

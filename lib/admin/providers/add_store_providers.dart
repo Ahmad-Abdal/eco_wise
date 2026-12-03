@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/utils/form_validators.dart';
 import '../models/store_model.dart';
 
 class AddStoreState {
@@ -47,6 +48,44 @@ class AddStoreNotifier extends Notifier<AddStoreState> {
   }) async {
     state = state.copyWith(isSaving: true, errorMessage: null, isSaved: false);
     try {
+      final cleanName = name.trim();
+      final cleanPhone = (phone ?? '').trim();
+
+      var shopTaken = false;
+      var phoneTaken = false;
+      try {
+        final rpc = await supabase.rpc('check_store_uniqueness', params: {
+          'p_shop_name': cleanName,
+          'p_phone': cleanPhone.isEmpty ? null : cleanPhone,
+        });
+        if (rpc is Map) {
+          shopTaken = rpc['shop_taken'] as bool? ?? false;
+          phoneTaken = rpc['phone_taken'] as bool? ?? false;
+        }
+      } catch (_) {}
+
+      final stores = await supabase.from('stores').select('name, phone');
+      final normPhone = FormValidators.normalizePhoneForCompare(cleanPhone);
+      for (final row in (stores as List<dynamic>)) {
+        final m = row as Map<String, dynamic>;
+        if (((m['name'] as String?) ?? '').trim().toLowerCase() == cleanName.toLowerCase()) {
+          shopTaken = true;
+        }
+        if (normPhone.isNotEmpty &&
+            FormValidators.normalizePhoneForCompare(m['phone'] as String?) == normPhone) {
+          phoneTaken = true;
+        }
+      }
+
+      if (shopTaken) {
+        state = state.copyWith(isSaving: false, errorMessage: 'A store with this name already exists.');
+        return;
+      }
+      if (phoneTaken) {
+        state = state.copyWith(isSaving: false, errorMessage: 'This phone number is already used by another store.');
+        return;
+      }
+
       final fileExtension = imageFile.path.split('.').last;
       final fileName = '${DateTime.now().millisecondsSinceEpoch}.$fileExtension';
 

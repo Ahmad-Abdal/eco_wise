@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/widgets/double_back_exit_scope.dart';
 import '../widgets/rounded_bottom_nav.dart';
 import '../widgets/chat_fab.dart';
+import '../widgets/user_app_drawer.dart';
 import '../providers/notifications_providers.dart';
 import 'home_screen.dart';
 import 'stores_screen.dart';
@@ -54,21 +56,26 @@ class UserHomeShellState extends ConsumerState<UserHomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: appBackground,
-      body: SafeArea(
-        bottom: false,
-        child: Stack(
-          children: [
-            IndexedStack(index: selectedIndex, children: tabs),
-            const ChatFab(),
-          ],
+    return DoubleBackExitScope(
+      isOnHomeTab: selectedIndex == 0,
+      onNavigateHomeTab: () => setState(() => selectedIndex = 0),
+      child: Scaffold(
+        backgroundColor: appBackground,
+        drawer: const UserAppDrawer(),
+        body: SafeArea(
+          bottom: false,
+          child: Stack(
+            children: [
+              IndexedStack(index: selectedIndex, children: tabs),
+              const ChatFab(),
+            ],
+          ),
         ),
-      ),
-      bottomNavigationBar: RoundedBottomNav(
-        selectedIndex: selectedIndex,
-        onTap: (index) => setState(() => selectedIndex = index),
-        items: navItems,
+        bottomNavigationBar: RoundedBottomNav(
+          selectedIndex: selectedIndex,
+          onTap: (index) => setState(() => selectedIndex = index),
+          items: navItems,
+        ),
       ),
     );
   }

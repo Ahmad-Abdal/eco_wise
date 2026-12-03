@@ -9,6 +9,7 @@ import '../../core/constants/categories.dart';
 import '../../core/constants/product_types.dart';
 import '../../core/services/ai_api_service.dart';
 import '../../core/utils/eco_score.dart';
+import '../../core/utils/form_validators.dart';
 import '../providers/vendor_dashboard_providers.dart';
 
 class VendorEditProductScreen extends ConsumerStatefulWidget {
@@ -273,7 +274,12 @@ class VendorEditProductScreenState extends ConsumerState<VendorEditProductScreen
                   controller: nameController,
                   style: const TextStyle(color: textDark),
                   decoration: buildInputDecoration(label: 'Product Name', icon: Icons.inventory_2_outlined),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter product name' : null,
+                  validator: (v) {
+                    final t = (v ?? '').trim();
+                    if (t.isEmpty) return 'Enter product name';
+                    if (t.length < 2) return 'Product name must be at least 2 characters';
+                    return null;
+                  },
                 ),
                 const SizedBox(height: 16),
 
@@ -345,11 +351,7 @@ class VendorEditProductScreenState extends ConsumerState<VendorEditProductScreen
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   style: const TextStyle(color: textDark),
                   decoration: buildInputDecoration(label: 'Price', icon: Icons.attach_money_rounded),
-                  validator: (v) {
-                    if (v == null || v.trim().isEmpty) return 'Enter price';
-                    if (double.tryParse(v.trim()) == null) return 'Enter a valid number';
-                    return null;
-                  },
+                  validator: (v) => FormValidators.validatePrice(v),
                 ),
                 const SizedBox(height: 16),
 

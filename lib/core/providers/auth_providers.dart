@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../utils/form_validators.dart';
 
 class AuthState {
   final bool isLoading;
@@ -32,9 +33,16 @@ class AuthNotifier extends Notifier<AuthState> {
   SupabaseClient get supabase => Supabase.instance.client;
 
   Future<void> signIn({required String email, required String password}) async {
+    final cleanEmail = email.trim().toLowerCase();
+    final emailError = FormValidators.validateAllowedEmail(cleanEmail);
+    if (emailError != null) {
+      state = state.copyWith(isLoading: false, errorMessage: emailError, isAuthenticated: false);
+      return;
+    }
+
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
-      await supabase.auth.signInWithPassword(email: email, password: password);
+      await supabase.auth.signInWithPassword(email: cleanEmail, password: password);
       state = state.copyWith(isLoading: false, isAuthenticated: true);
     } on AuthException catch (error) {
       state = state.copyWith(
@@ -51,35 +59,107 @@ class AuthNotifier extends Notifier<AuthState> {
     }
   }
 
+  /// Checks whether [cleanEmail] already belongs to any existing user, vendor,
+  /// or pending/approved application before calling Supabase Auth signUp.
+  Future<String?> _findExistingEmailRole(String cleanEmail) async {
+    if (cleanEmail == AdminIdentity.email.toLowerCase()) {
+      return 'admin';
+    }
+
+    try {
+      final rpcRes = await supabase.rpc(
+        'check_email_registered',
+        params: {'p_email': cleanEmail},
+      );
+      if (rpcRes is Map && rpcRes['exists'] == true) {
+        final r = (rpcRes['role'] as String? ?? '').trim();
+        return r.isEmpty ? 'user' : r;
+      }
+    } catch (_) {
+      // Fall back to direct profiles check if RPC migration hasn't been run yet.
+    }
+
+    try {
+      final profileRow = await supabase
+          .from('profiles')
+          .select('id, role')
+          .ilike('email', cleanEmail)
+          .maybeSingle();
+      if (profileRow != null) {
+        return (profileRow['role'] as String?) ?? 'user';
+      }
+    } catch (_) {}
+
+    return null;
+  }
+
   Future<void> signUp({
     required String name,
     required String email,
     required String password,
   }) async {
-    state = state.copyWith(isLoading: true, errorMessage: null);
+    final cleanName = name.trim();
+    final cleanEmail = email.trim().toLowerCase();
+
+    final emailError = FormValidators.validateAllowedEmail(cleanEmail);
+    if (emailError != null) {
+      state = state.copyWith(isLoading: false, errorMessage: emailError, isAuthenticated: false);
+      return;
+    }
+
+    state = state.copyWith(isLoading: true, errorMessage: null, isAuthenticated: false);
     try {
+      final existingRole = await _findExistingEmailRole(cleanEmail);
+      if (existingRole != null) {
+        final msg = existingRole == 'vendor'
+            ? 'This email is already registered as a vendor account. Please sign in instead.'
+            : existingRole == 'admin'
+                ? 'This email cannot be used to create a user account.'
+                : 'An account with this email already exists. Please sign in instead.';
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: msg,
+          isAuthenticated: false,
+        );
+        return;
+      }
+
       final response = await supabase.auth.signUp(
-        email: email,
+        email: cleanEmail,
         password: password,
-        data: {'name': name},
+        data: {'name': cleanName},
       );
 
       final user = response.user;
-      if (user != null) {
-        // upsert (not insert) — a trigger or earlier test data may
-        // already have created this row; upsert updates it instead
-        // of failing on a duplicate primary key.
-        await supabase.from('profiles').upsert({
-          'id': user.id,
-          'name': name,
-        });
+      // Supabase returns user with empty identities when email already exists
+      // and email confirmation privacy protection is enabled.
+      if (user == null || (user.identities != null && user.identities!.isEmpty)) {
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: 'An account with this email already exists. Please sign in instead.',
+          isAuthenticated: false,
+        );
+        return;
       }
+
+      // upsert (not insert) — the DB trigger may already have created this row.
+      await supabase.from('profiles').upsert({
+        'id': user.id,
+        'name': cleanName,
+        'email': cleanEmail,
+      });
 
       state = state.copyWith(isLoading: false, isAuthenticated: true);
     } on AuthException catch (error) {
+      final lower = error.message.toLowerCase();
+      final friendly = (lower.contains('already') ||
+              error.statusCode == '422' ||
+              error.code == 'user_already_exists')
+          ? 'An account with this email already exists. Please sign in instead.'
+          : error.message;
       state = state.copyWith(
         isLoading: false,
-        errorMessage: error.message,
+        errorMessage: friendly,
         isAuthenticated: false,
       );
     } catch (error) {
@@ -111,30 +191,78 @@ class AdminAuthNotifier extends Notifier<AuthState> {
   SupabaseClient get supabase => Supabase.instance.client;
 
   Future<void> signIn({required String email, required String password}) async {
-    state = state.copyWith(isLoading: true, errorMessage: null);
+    final cleanEmail = email.trim().toLowerCase();
+    final emailError = FormValidators.validateAllowedEmail(
+      cleanEmail,
+      emptyMessage: 'Enter the admin email',
+    );
+    if (emailError != null) {
+      state = state.copyWith(isLoading: false, errorMessage: emailError, isAuthenticated: false);
+      return;
+    }
+
+    state = state.copyWith(isLoading: true, errorMessage: null, isAuthenticated: false);
     try {
       final response = await supabase.auth.signInWithPassword(
-        email: email,
+        email: cleanEmail,
         password: password,
       );
 
-      final signedInEmail = response.user?.email?.toLowerCase();
+      final user = response.user;
+      final signedInEmail = user?.email?.toLowerCase() ?? '';
+      if (user == null) {
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: 'Sign in failed. Please try again.',
+          isAuthenticated: false,
+        );
+        return;
+      }
 
-      if (signedInEmail == AdminIdentity.email.toLowerCase()) {
+      // Inspect profile role and vendor_applications to ensure vendors or shoppers
+      // can NEVER access the Admin portal, even with valid credentials.
+      String role = 'user';
+      bool hasVendorApp = false;
+      try {
+        final profile = await supabase
+            .from('profiles')
+            .select('role')
+            .eq('id', user.id)
+            .maybeSingle();
+        role = (profile?['role'] as String?) ?? 'user';
+
+        final apps = await supabase
+            .from('vendor_applications')
+            .select('id')
+            .eq('user_id', user.id)
+            .limit(1);
+        hasVendorApp = (apps as List<dynamic>).isNotEmpty;
+      } catch (_) {}
+
+      final isVendor = role == 'vendor' || hasVendorApp;
+      final isAdminEmail = signedInEmail == AdminIdentity.email.toLowerCase();
+      final isAdmin = (isAdminEmail || role == 'admin') && !isVendor;
+
+      if (isAdmin) {
         state = state.copyWith(isLoading: false, isAuthenticated: true);
       } else {
-        // Valid Supabase account, but not the admin account.
         await supabase.auth.signOut();
         state = state.copyWith(
           isLoading: false,
-          errorMessage: 'This account does not have admin access',
+          errorMessage: isVendor
+              ? 'Vendor accounts cannot sign in from Admin login. Use the main Sign In screen.'
+              : 'This account does not have admin access.',
           isAuthenticated: false,
         );
       }
     } on AuthException catch (error) {
+      final lower = error.message.toLowerCase();
+      final msg = lower.contains('invalid login')
+          ? 'Incorrect admin email or password.'
+          : error.message;
       state = state.copyWith(
         isLoading: false,
-        errorMessage: error.message,
+        errorMessage: msg,
         isAuthenticated: false,
       );
     } catch (error) {

@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../core/providers/auth_providers.dart';
-import '../../user/screens/sign_in_screen.dart';
 import '../providers/admin_vendor_providers.dart';
 import '../providers/dashboard_providers.dart';
 import '../providers/store_list_providers.dart';
+import 'admin_recent_activity_screen.dart';
 import 'admin_vendor_requests_screen.dart';
 import 'store_detail_screen.dart';
 // OLD ADMIN STORE CREATION – DISABLED AFTER VENDOR ROLE IMPLEMENTATION
@@ -29,59 +27,6 @@ class AdminDashboardScreen extends ConsumerWidget {
     if (hour < 12) return 'Good morning';
     if (hour < 17) return 'Good afternoon';
     return 'Good evening';
-  }
-
-  IconData iconForActivity(ActivityType type) {
-    switch (type) {
-      case ActivityType.productAdded:
-        return Icons.inventory_2_outlined;
-      case ActivityType.productUpdated:
-        return Icons.edit_outlined;
-      case ActivityType.productScanned:
-        return Icons.qr_code_scanner_rounded;
-      case ActivityType.userJoined:
-        return Icons.person_add_alt_1_outlined;
-    }
-  }
-
-  Future<void> handleAdminLogout(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: pureWhite,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Sign Out?', style: TextStyle(color: textDark, fontWeight: FontWeight.bold)),
-        content: const Text('Are you sure you want to log out of the admin panel?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel', style: TextStyle(color: textGray, fontWeight: FontWeight.w600)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: primaryGreen,
-              elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Log Out', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true) return;
-
-    await Supabase.instance.client.auth.signOut();
-    ref.read(adminAuthNotifierProvider.notifier).reset();
-    ref.read(authNotifierProvider.notifier).reset();
-
-    if (!context.mounted) return;
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(builder: (context) => const SignInScreen()),
-      (route) => false,
-    );
   }
 
   // OLD ADMIN STORE CREATION – DISABLED AFTER VENDOR ROLE IMPLEMENTATION
@@ -201,11 +146,18 @@ class AdminDashboardScreen extends ConsumerWidget {
               children: [
                 Row(
                   children: [
-                    Container(
-                      width: 46,
-                      height: 46,
-                      decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white.withOpacity(0.18)),
-                      child: const Icon(Icons.admin_panel_settings_rounded, color: Colors.white, size: 24),
+                    Material(
+                      color: Colors.white.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(14),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => Scaffold.of(context).openDrawer(),
+                        child: const SizedBox(
+                          width: 46,
+                          height: 46,
+                          child: Icon(Icons.menu_rounded, color: Colors.white, size: 24),
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -218,33 +170,9 @@ class AdminDashboardScreen extends ConsumerWidget {
                           ),
                           Text(
                             "Here's your EcoWise overview.",
-                            style: TextStyle(fontSize: 13, color: Colors.white.withOpacity(0.85), fontWeight: FontWeight.w500),
+                            style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.85), fontWeight: FontWeight.w500),
                           ),
                         ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.white.withOpacity(0.18),
-                      ),
-                      child: IconButton(
-                        icon: const Icon(Icons.refresh_rounded, color: Colors.white, size: 22),
-                        tooltip: 'Refresh Data',
-                        onPressed: refreshDashboard,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.white.withOpacity(0.18),
-                      ),
-                      child: IconButton(
-                        icon: const Icon(Icons.logout_rounded, color: Colors.white, size: 22),
-                        tooltip: 'Log Out',
-                        onPressed: () => handleAdminLogout(context, ref),
                       ),
                     ),
                   ],
@@ -293,7 +221,7 @@ class AdminDashboardScreen extends ConsumerWidget {
                     physics: const NeverScrollableScrollPhysics(),
                     mainAxisSpacing: 14,
                     crossAxisSpacing: 14,
-                    childAspectRatio: 1.65,
+                    childAspectRatio: 1.42,
                     children: [
                       buildStatCard(icon: Icons.storefront_rounded, label: 'Stores', value: '${stats.storeCount}'),
                       buildStatCard(icon: Icons.inventory_2_outlined, label: 'Products', value: '${stats.productCount}'),
@@ -385,7 +313,48 @@ class AdminDashboardScreen extends ConsumerWidget {
                 ],
 
                 const SizedBox(height: 30),
-                const Text('Recent activity', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: textDark)),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Recent activity',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: textDark),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const AdminRecentActivityScreen(),
+                          ),
+                        );
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'See All',
+                              style: TextStyle(
+                                color: primaryGreen,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            SizedBox(width: 2),
+                            Icon(Icons.chevron_right_rounded, color: primaryGreen, size: 18),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 12),
                 activityAsync.when(
                   loading: () => const Padding(
@@ -400,52 +369,19 @@ class AdminDashboardScreen extends ConsumerWidget {
                         message: 'Nothing has happened yet — activity will show up here.',
                       );
                     }
+                    final previewItems = activities.take(3).toList();
                     return Column(
                       children: [
-                        for (final entry in activities.asMap().entries)
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: pureWhite,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(color: borderGray),
-                              boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 8, offset: const Offset(0, 3))],
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 42,
-                                  height: 42,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: activityIconColors[entry.key % activityIconColors.length].withOpacity(0.12),
-                                  ),
-                                  child: Icon(
-                                    iconForActivity(entry.value.type),
-                                    color: activityIconColors[entry.key % activityIconColors.length],
-                                    size: 20,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(entry.value.title, style: const TextStyle(color: textDark, fontWeight: FontWeight.w600)),
-                                      if (entry.value.subtitle != null)
-                                        Text(entry.value.subtitle!, style: const TextStyle(color: textGray, fontSize: 13)),
-                                    ],
-                                  ),
-                                ),
-                                Text(entry.value.timeAgo, style: TextStyle(color: textGray.withOpacity(0.7), fontSize: 12)),
-                              ],
-                            ),
+                        for (final entry in previewItems.asMap().entries)
+                          AdminActivityCard(
+                            item: entry.value,
+                            accentColor: activityIconColors[entry.key % activityIconColors.length],
                           ),
                       ],
                     );
                   },
                 ),
+                const SizedBox(height: 68),
               ],
             ),
           ),
