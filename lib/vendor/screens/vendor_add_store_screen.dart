@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../admin/screens/pick_location_screen.dart';
+import '../../core/utils/form_validators.dart';
+import '../../core/widgets/country_phone_field.dart';
 import '../providers/vendor_dashboard_providers.dart';
 
 class VendorAddStoreScreen extends ConsumerStatefulWidget {
@@ -33,6 +35,7 @@ class VendorAddStoreScreenState extends ConsumerState<VendorAddStoreScreen> {
   File? storeImage;
   PickedLocation? pickedLocation;
   String storeType = 'physical';
+  CountryDialCode selectedCountry = FormValidators.defaultCountry;
   bool isSaving = false;
 
   @override
@@ -121,6 +124,11 @@ class VendorAddStoreScreenState extends ConsumerState<VendorAddStoreScreen> {
     setState(() => isSaving = true);
 
     try {
+      final formattedPhone = FormValidators.formatPhoneWithCode(
+        selectedCountry,
+        phoneController.text,
+      );
+
       await ref.read(vendorStoreControllerProvider).createStore(
             imageFile: storeImage!,
             name: nameController.text.trim(),
@@ -131,7 +139,7 @@ class VendorAddStoreScreenState extends ConsumerState<VendorAddStoreScreen> {
             website: storeType == 'online'
                 ? onlineLinkController.text.trim()
                 : (websiteController.text.trim().isEmpty ? null : websiteController.text.trim()),
-            phone: phoneController.text.trim().isEmpty ? null : phoneController.text.trim(),
+            phone: formattedPhone,
             openingHours: openingHoursController.text.trim().isEmpty
                 ? null
                 : openingHoursController.text.trim(),
@@ -223,12 +231,7 @@ class VendorAddStoreScreenState extends ConsumerState<VendorAddStoreScreen> {
                     label: 'Store name',
                     icon: Icons.storefront_outlined,
                   ),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Enter the store name';
-                    }
-                    return null;
-                  },
+                  validator: (value) => FormValidators.validateShopName(value, emptyMessage: 'Enter the store name'),
                 ),
                 const SizedBox(height: 18),
                 DropdownButtonFormField<String>(
@@ -279,6 +282,7 @@ class VendorAddStoreScreenState extends ConsumerState<VendorAddStoreScreen> {
                       label: 'Website (optional)',
                       icon: Icons.language_outlined,
                     ),
+                    validator: (v) => FormValidators.validateUrl(v, required: false),
                   ),
                 ] else ...[
                   TextFormField(
@@ -289,23 +293,18 @@ class VendorAddStoreScreenState extends ConsumerState<VendorAddStoreScreen> {
                       label: 'Website / store link',
                       icon: Icons.language_outlined,
                     ),
-                    validator: (value) {
-                      if (storeType == 'online' && (value == null || value.trim().isEmpty)) {
-                        return "Enter the store's website or link";
-                      }
-                      return null;
-                    },
+                    validator: (value) => storeType == 'online'
+                        ? FormValidators.validateUrl(value, required: true)
+                        : null,
                   ),
                 ],
                 const SizedBox(height: 18),
-                TextFormField(
+                CountryPhoneField(
                   controller: phoneController,
-                  keyboardType: TextInputType.phone,
-                  style: const TextStyle(color: textDark),
-                  decoration: buildInputDecoration(
-                    label: 'Phone (optional)',
-                    icon: Icons.call_outlined,
-                  ),
+                  selectedCountry: selectedCountry,
+                  onCountryChanged: (c) => setState(() => selectedCountry = c),
+                  label: 'Phone Number',
+                  required: true,
                 ),
                 const SizedBox(height: 18),
                 TextFormField(

@@ -1,9 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../shared/widgets/store_reviews_section.dart';
+import '../providers/scan_providers.dart';
 import '../providers/store_detail_providers.dart';
 import '../widgets/store_rating_dialog.dart';
+import '../../admin/models/product.dart';
 import '../../admin/providers/store_list_providers.dart';
+import '../../core/providers/review_feedback_providers.dart';
+import 'product_detail_screen.dart';
+import 'store_products_screen.dart';
 import 'web_view_screen.dart';
 
 class UserStoreDetailScreen extends ConsumerStatefulWidget {
@@ -24,11 +30,6 @@ class UserStoreDetailScreenState extends ConsumerState<UserStoreDetailScreen> {
   static const Color borderGray = Color(0xFFE0E0E0);
   static const Color sectionFill = Color(0xFFF7F8F6);
   static const Color star = Color(0xFFF2B705);
-
-  static const Color excellentColor = Color(0xFF1B7A43);
-  static const Color goodColor = Color(0xFF5B9A4B);
-  static const Color neutralColor = Color(0xFFB48A1F);
-  static const Color poorColor = Color(0xFFC0452B);
 
   bool isLeaving = false;
 
@@ -59,48 +60,12 @@ class UserStoreDetailScreenState extends ConsumerState<UserStoreDetailScreen> {
         ref.invalidate(storeByIdProvider(widget.storeId));
         ref.invalidate(hasUserRatedStoreProvider(widget.storeId));
         ref.invalidate(recentReviewsProvider(widget.storeId));
+        ref.invalidate(storeReviewsWithFeedbackProvider(widget.storeId));
       }
     }
 
     if (!mounted) return;
     Navigator.pop(context);
-  }
-
-  String initialsFor(String name) {
-    final parts = name.trim().split(RegExp(r'\s+'));
-    if (parts.isEmpty || parts.first.isEmpty) return '?';
-    if (parts.length == 1) return parts.first[0].toUpperCase();
-    return (parts.first[0] + parts.last[0]).toUpperCase();
-  }
-
-  String formatRelativeTime(DateTime dateTime) {
-    final diff = DateTime.now().difference(dateTime);
-    if (diff.inMinutes < 1) return 'Just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    if (diff.inDays < 7) return '${diff.inDays}d ago';
-    if (diff.inDays < 30) return '${(diff.inDays / 7).floor()}w ago';
-    return '${(diff.inDays / 30).floor()}mo ago';
-  }
-
-  Color tierColor(int rating) {
-    if (rating >= 5) return excellentColor;
-    if (rating == 4) return goodColor;
-    if (rating == 3) return neutralColor;
-    return poorColor;
-  }
-
-  String tierLabel(int rating) {
-    if (rating >= 5) return 'Excellent';
-    if (rating == 4) return 'Great';
-    if (rating == 3) return 'Good';
-    return 'Needs improvement';
-  }
-
-  IconData tierIcon(int rating) {
-    if (rating >= 4) return Icons.sentiment_very_satisfied_rounded;
-    if (rating == 3) return Icons.sentiment_neutral_rounded;
-    return Icons.sentiment_dissatisfied_rounded;
   }
 
   @override
@@ -230,46 +195,80 @@ class UserStoreDetailScreenState extends ConsumerState<UserStoreDetailScreen> {
                           child: Center(child: Text('No products listed yet.', style: TextStyle(color: textGray.withOpacity(0.7)))),
                         );
                       }
+                      final sortedPreview = List<Product>.from(products)
+                        ..sort((a, b) => b.ecoScore.compareTo(a.ecoScore));
+
                       return SizedBox(
-                        height: 140,
+                        height: 158,
                         child: ListView.separated(
                           scrollDirection: Axis.horizontal,
-                          itemCount: products.length,
+                          itemCount: sortedPreview.length,
                           separatorBuilder: (context, index) => const SizedBox(width: 12),
                           itemBuilder: (context, index) {
-                            final product = products[index];
-                            return Container(
-                              width: 110,
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: pureWhite,
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(color: borderGray),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(10),
-                                    child: Image.network(
-                                      product.imageUrl,
-                                      width: double.infinity,
-                                      height: 60,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (c, e, s) => Container(
-                                        height: 60,
-                                        color: sectionFill,
-                                        child: const Icon(Icons.inventory_2_outlined, color: textGray, size: 20),
+                            final product = sortedPreview[index];
+                            final ecoColor = product.ecoScore >= 80
+                                ? primaryGreen
+                                : (product.ecoScore >= 50 ? const Color(0xFFD68A12) : const Color(0xFFC9442B));
+                            return GestureDetector(
+                              onTap: () async {
+                                final pid = product.id;
+                                if (pid == null) return;
+                                final detail = await fetchProductById(pid);
+                                if (!context.mounted || detail == null) return;
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(builder: (context) => ProductDetailScreen(product: detail)),
+                                );
+                              },
+                              child: Container(
+                                width: 122,
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: pureWhite,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(color: borderGray),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: Image.network(
+                                        product.imageUrl,
+                                        width: double.infinity,
+                                        height: 62,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (c, e, s) => Container(
+                                          height: 62,
+                                          color: sectionFill,
+                                          child: const Icon(Icons.inventory_2_outlined, color: textGray, size: 20),
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(product.name, maxLines: 1, overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(color: textDark, fontWeight: FontWeight.w600, fontSize: 11.5)),
-                                  const SizedBox(height: 2),
-                                  Text('\$${product.price.toStringAsFixed(2)}',
-                                      style: const TextStyle(color: primaryGreen, fontWeight: FontWeight.bold, fontSize: 11.5)),
-                                ],
+                                    const SizedBox(height: 6),
+                                    Text(product.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(color: textDark, fontWeight: FontWeight.w600, fontSize: 11.5)),
+                                    const SizedBox(height: 3),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text('Rs. ${product.price.toStringAsFixed(0)}',
+                                            style: const TextStyle(color: textDark, fontWeight: FontWeight.bold, fontSize: 11.5)),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: ecoColor.withOpacity(0.12),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            '${product.ecoScore}',
+                                            style: TextStyle(color: ecoColor, fontSize: 10, fontWeight: FontWeight.w800),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
                               ),
                             );
                           },
@@ -287,7 +286,15 @@ class UserStoreDetailScreenState extends ConsumerState<UserStoreDetailScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                       ),
                       onPressed: () {
-                        // TODO: navigate to full "all products for this store" screen
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => StoreProductsScreen(
+                              storeId: store.id,
+                              storeName: store.name,
+                            ),
+                          ),
+                        );
                       },
                       child: const Text('View All Products', style: TextStyle(color: primaryGreen, fontWeight: FontWeight.w700)),
                     ),
@@ -326,7 +333,7 @@ class UserStoreDetailScreenState extends ConsumerState<UserStoreDetailScreen> {
                     ),
                   ],
                   Consumer(builder: (context, ref, _) {
-                    final reviewsAsync = ref.watch(recentReviewsProvider(widget.storeId));
+                    final reviewsAsync = ref.watch(storeReviewsWithFeedbackProvider(widget.storeId));
                     return reviewsAsync.when(
                       loading: () => const Padding(
                         padding: EdgeInsets.only(top: 24),
@@ -334,8 +341,7 @@ class UserStoreDetailScreenState extends ConsumerState<UserStoreDetailScreen> {
                       ),
                       error: (e, s) => const SizedBox.shrink(),
                       data: (reviews) {
-                        final withComments = reviews.where((r) => r.comment != null && r.comment!.isNotEmpty).toList();
-                        if (withComments.isEmpty) return const SizedBox.shrink();
+                        if (reviews.isEmpty) return const SizedBox.shrink();
 
                         return Padding(
                           padding: const EdgeInsets.only(top: 24),
@@ -349,13 +355,18 @@ class UserStoreDetailScreenState extends ConsumerState<UserStoreDetailScreen> {
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                     decoration: BoxDecoration(color: lightGreenBg, borderRadius: BorderRadius.circular(10)),
-                                    child: Text('${withComments.length}',
+                                    child: Text('${reviews.length}',
                                         style: const TextStyle(color: primaryGreen, fontSize: 11.5, fontWeight: FontWeight.w700)),
                                   ),
                                 ],
                               ),
                               const SizedBox(height: 14),
-                              for (final review in withComments.take(8)) buildReviewCard(review),
+                              StoreReviewsSection(
+                                storeId: store.id,
+                                maskReviewerNames: false,
+                                allowLikes: true,
+                                replyAsRole: null,
+                              ),
                             ],
                           ),
                         );
@@ -367,70 +378,6 @@ class UserStoreDetailScreenState extends ConsumerState<UserStoreDetailScreen> {
             );
           },
         ),
-      ),
-    );
-  }
-
-  Widget buildReviewCard(ReviewEntry review) {
-    final color = tierColor(review.rating);
-    final name = review.reviewerName ?? 'EcoWise user';
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.05),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: color.withOpacity(0.25)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              CircleAvatar(
-                radius: 18,
-                backgroundColor: color.withOpacity(0.15),
-                child: Text(initialsFor(name), style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 12.5)),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(name, style: const TextStyle(color: textDark, fontWeight: FontWeight.w700, fontSize: 13)),
-                    const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        ...List.generate(5, (i) => Icon(
-                              i < review.rating ? Icons.star_rounded : Icons.star_border_rounded,
-                              color: star,
-                              size: 13,
-                            )),
-                        const SizedBox(width: 6),
-                        Text(formatRelativeTime(review.createdAt), style: TextStyle(color: textGray.withOpacity(0.75), fontSize: 11)),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                decoration: BoxDecoration(color: color.withOpacity(0.14), borderRadius: BorderRadius.circular(10)),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(tierIcon(review.rating), color: color, size: 13),
-                    const SizedBox(width: 4),
-                    Text(tierLabel(review.rating), style: TextStyle(color: color, fontSize: 10.5, fontWeight: FontWeight.w700)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(review.comment!, style: const TextStyle(color: textDark, fontSize: 12.5, height: 1.45)),
-        ],
       ),
     );
   }

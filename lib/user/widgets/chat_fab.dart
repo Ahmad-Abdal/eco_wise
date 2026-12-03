@@ -250,11 +250,14 @@ class ChatFabState extends ConsumerState<ChatFab> with SingleTickerProviderState
             child: const Icon(Icons.chat_bubble_outline_rounded, color: primaryGreen, size: 26),
           ),
           const SizedBox(height: 14),
-          const Text('Ask me anything about products or stores', textAlign: TextAlign.center,
+          const Text('Ask me about products, stores, or support', textAlign: TextAlign.center,
               style: TextStyle(color: textDark, fontWeight: FontWeight.w600, fontSize: 13)),
           const SizedBox(height: 6),
-          Text('"Which kitchen product is more eco-friendly?"', textAlign: TextAlign.center,
-              style: TextStyle(color: textGray.withOpacity(0.8), fontSize: 11.5, fontStyle: FontStyle.italic)),
+          Text(
+            '"Which kitchen product is more eco-friendly?"\n"How can I complain about a service?"',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: textGray.withValues(alpha: 0.85), fontSize: 11.5, fontStyle: FontStyle.italic, height: 1.4),
+          ),
         ],
       ),
     );

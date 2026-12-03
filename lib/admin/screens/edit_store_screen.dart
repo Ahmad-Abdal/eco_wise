@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/utils/form_validators.dart';
+import '../../core/widgets/country_phone_field.dart';
 import '../providers/admin_store_management_providers.dart';
 import '../providers/dashboard_providers.dart';
 import 'pick_location_screen.dart';
@@ -40,6 +42,7 @@ class EditStoreScreenState extends ConsumerState<EditStoreScreen> {
   File? newImageFile;
   PickedLocation? pickedLocation;
   String storeType = 'physical';
+  CountryDialCode selectedCountry = FormValidators.defaultCountry;
 
   @override
   void initState() {
@@ -62,10 +65,12 @@ class EditStoreScreenState extends ConsumerState<EditStoreScreen> {
   Future<void> loadStore() async {
     final store = await ref.read(adminStoreDetailProvider(widget.storeId).future);
     if (!mounted || store == null) return;
+    final parsedPhone = FormValidators.parseStoredPhone(store.phone);
     setState(() {
       nameController.text = store.name;
       storeType = store.storeType;
-      phoneController.text = store.phone ?? '';
+      selectedCountry = parsedPhone.country;
+      phoneController.text = parsedPhone.localDigits;
       openingHoursController.text = store.openingHours ?? '';
       descriptionController.text = store.description ?? '';
       existingImageUrl = store.imageUrl;
@@ -149,6 +154,47 @@ class EditStoreScreenState extends ConsumerState<EditStoreScreen> {
     setState(() => isSaving = true);
     try {
       final supabase = Supabase.instance.client;
+      final cleanName = nameController.text.trim();
+      final formattedPhone = FormValidators.formatPhoneWithCode(
+        selectedCountry,
+        phoneController.text,
+      );
+
+      var shopTaken = false;
+      var phoneTaken = false;
+      try {
+        final rpc = await supabase.rpc('check_store_uniqueness', params: {
+          'p_shop_name': cleanName,
+          'p_phone': formattedPhone,
+          'p_exclude_store_id': widget.storeId,
+        });
+        if (rpc is Map) {
+          shopTaken = rpc['shop_taken'] as bool? ?? false;
+          phoneTaken = rpc['phone_taken'] as bool? ?? false;
+        }
+      } catch (_) {}
+
+      final stores = await supabase.from('stores').select('id, name, phone');
+      final normPhone = FormValidators.normalizePhoneForCompare(formattedPhone);
+      for (final row in (stores as List<dynamic>)) {
+        final m = row as Map<String, dynamic>;
+        if (m['id'] == widget.storeId) continue;
+        if (((m['name'] as String?) ?? '').trim().toLowerCase() == cleanName.toLowerCase()) {
+          shopTaken = true;
+        }
+        if (normPhone.isNotEmpty &&
+            FormValidators.normalizePhoneForCompare(m['phone'] as String?) == normPhone) {
+          phoneTaken = true;
+        }
+      }
+
+      if (shopTaken) {
+        throw Exception('A store with this name already exists.');
+      }
+      if (phoneTaken) {
+        throw Exception('This mobile number is already used by another store.');
+      }
+
       var imageUrl = existingImageUrl;
 
       if (newImageFile != null) {
@@ -159,7 +205,7 @@ class EditStoreScreenState extends ConsumerState<EditStoreScreen> {
       }
 
       await supabase.from('stores').update({
-        'name': nameController.text.trim(),
+        'name': cleanName,
         'image_url': imageUrl,
         'store_type': storeType,
         'address': storeType == 'physical' ? pickedLocation!.address : null,
@@ -168,7 +214,7 @@ class EditStoreScreenState extends ConsumerState<EditStoreScreen> {
         'website': storeType == 'online'
             ? onlineLinkController.text.trim()
             : (websiteController.text.trim().isEmpty ? null : websiteController.text.trim()),
-        'phone': phoneController.text.trim().isEmpty ? null : phoneController.text.trim(),
+        'phone': formattedPhone,
         'opening_hours': openingHoursController.text.trim().isEmpty ? null : openingHoursController.text.trim(),
         'description': descriptionController.text.trim().isEmpty ? null : descriptionController.text.trim(),
       }).eq('id', widget.storeId);
@@ -283,7 +329,7 @@ class EditStoreScreenState extends ConsumerState<EditStoreScreen> {
                         controller: nameController,
                         style: const TextStyle(color: textDark),
                         decoration: buildInputDecoration(label: 'Store name', icon: Icons.storefront_outlined),
-                        validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter the store name' : null,
+                        validator: (v) => FormValidators.validateShopName(v, emptyMessage: 'Enter the store name'),
                       ),
                       const SizedBox(height: 18),
                       DropdownButtonFormField<String>(
@@ -322,6 +368,7 @@ class EditStoreScreenState extends ConsumerState<EditStoreScreen> {
                           keyboardType: TextInputType.url,
                           style: const TextStyle(color: textDark),
                           decoration: buildInputDecoration(label: 'Website (optional)', icon: Icons.language_outlined),
+                          validator: (v) => FormValidators.validateUrl(v, required: false),
                         ),
                       ] else ...[
                         TextFormField(
@@ -329,17 +376,18 @@ class EditStoreScreenState extends ConsumerState<EditStoreScreen> {
                           keyboardType: TextInputType.url,
                           style: const TextStyle(color: textDark),
                           decoration: buildInputDecoration(label: 'Website / store link', icon: Icons.language_outlined),
-                          validator: (v) => (storeType == 'online' && (v == null || v.trim().isEmpty))
-                              ? "Enter the store's website or link"
+                          validator: (v) => storeType == 'online'
+                              ? FormValidators.validateUrl(v, required: true)
                               : null,
                         ),
                       ],
                       const SizedBox(height: 18),
-                      TextFormField(
+                      CountryPhoneField(
                         controller: phoneController,
-                        keyboardType: TextInputType.phone,
-                        style: const TextStyle(color: textDark),
-                        decoration: buildInputDecoration(label: 'Phone (optional)', icon: Icons.call_outlined),
+                        selectedCountry: selectedCountry,
+                        onCountryChanged: (c) => setState(() => selectedCountry = c),
+                        label: 'Phone Number',
+                        required: true,
                       ),
                       const SizedBox(height: 18),
                       TextFormField(

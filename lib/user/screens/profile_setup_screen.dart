@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../core/utils/form_validators.dart';
 import '../providers/profile_providers.dart';
 import 'onboarding_screen.dart';
 
@@ -170,7 +171,10 @@ class ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
                   controller: nameController,
                   style: const TextStyle(color: textDark),
                   decoration: buildInputDecoration(label: 'Your name', icon: Icons.badge_outlined),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter your name' : null,
+                  validator: (v) => FormValidators.validatePersonName(
+                    v,
+                    emptyMessage: 'Enter your name',
+                  ),
                 ),
                 const SizedBox(height: 16),
                 TextFormField(

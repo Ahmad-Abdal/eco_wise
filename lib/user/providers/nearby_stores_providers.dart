@@ -44,12 +44,17 @@ final nearbyStoresProvider = FutureProvider.autoDispose<List<NearbyStore>>((ref)
 
   final nearby = stores.map((store) {
     double? distanceKm;
-    if (position != null) {
+    // Only compute distance for physical stores with real coordinates;
+    // online stores stay distanceKm = null instead of measuring to (0, 0).
+    if (position != null &&
+        store.storeType == 'physical' &&
+        store.latitude != null &&
+        store.longitude != null) {
       final meters = Geolocator.distanceBetween(
         position.latitude,
         position.longitude,
-        store.latitude ?? 0.0,
-        store.longitude ?? 0.0,
+        store.latitude!,
+        store.longitude!,
       );
       distanceKm = meters / 1000;
     }

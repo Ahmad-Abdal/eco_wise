@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../shared/widgets/store_reviews_section.dart';
 import '../providers/admin_store_management_providers.dart';
 import '../providers/admin_vendor_providers.dart';
 import '../providers/dashboard_providers.dart';
@@ -457,6 +458,20 @@ class StoreDetailScreen extends ConsumerWidget {
                             },
                           );
                         },
+                      ),
+                      const SizedBox(height: 28),
+                      const Text('Customer Reviews', style: TextStyle(color: textDark, fontWeight: FontWeight.bold, fontSize: 17)),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Like reviews or send an official Super Admin response.',
+                        style: TextStyle(color: textGray, fontSize: 12.5),
+                      ),
+                      const SizedBox(height: 12),
+                      StoreReviewsSection(
+                        storeId: store.id,
+                        maskReviewerNames: false,
+                        allowLikes: true,
+                        replyAsRole: 'admin',
                       ),
                     ],
                   ),

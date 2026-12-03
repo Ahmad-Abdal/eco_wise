@@ -5,7 +5,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../admin/providers/add_product_providers.dart';
 import '../../core/constants/categories.dart';
+import '../../core/constants/product_types.dart';
 import '../../core/utils/eco_score.dart';
+import '../../core/utils/form_validators.dart';
 import '../providers/vendor_dashboard_providers.dart';
 
 class VendorAddProductScreen extends ConsumerStatefulWidget {
@@ -39,6 +41,7 @@ class VendorAddProductScreenState extends ConsumerState<VendorAddProductScreen> 
 
   File? productImage;
   String? selectedCategory;
+  String? selectedProductType;
 
   String material = 'Recycled material';
   String reusable = 'Yes';
@@ -119,6 +122,12 @@ class VendorAddProductScreenState extends ConsumerState<VendorAddProductScreen> 
       );
       return;
     }
+    if (selectedProductType == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select a product type')),
+      );
+      return;
+    }
 
     await ref.read(addProductNotifierProvider.notifier).saveProduct(
           storeId: widget.storeId,
@@ -126,6 +135,7 @@ class VendorAddProductScreenState extends ConsumerState<VendorAddProductScreen> 
           name: nameController.text.trim(),
           brand: brandController.text.trim().isEmpty ? null : brandController.text.trim(),
           category: selectedCategory!,
+          productType: selectedProductType!,
           description: descriptionController.text.trim().isEmpty ? null : descriptionController.text.trim(),
           price: double.tryParse(priceController.text.trim()) ?? 0,
           material: material,
@@ -260,7 +270,12 @@ class VendorAddProductScreenState extends ConsumerState<VendorAddProductScreen> 
                   controller: nameController,
                   style: const TextStyle(color: textDark),
                   decoration: buildInputDecoration(label: 'Product Name', icon: Icons.inventory_2_outlined),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter product name' : null,
+                  validator: (v) {
+                    final t = (v ?? '').trim();
+                    if (t.isEmpty) return 'Enter product name';
+                    if (t.length < 2) return 'Product name must be at least 2 characters';
+                    return null;
+                  },
                 ),
                 const SizedBox(height: 16),
 
@@ -275,6 +290,20 @@ class VendorAddProductScreenState extends ConsumerState<VendorAddProductScreen> 
                       .toList(),
                   onChanged: (v) => setState(() => selectedCategory = v),
                   validator: (v) => v == null ? 'Select a category' : null,
+                ),
+                const SizedBox(height: 16),
+
+                DropdownButtonFormField<String>(
+                  value: selectedProductType,
+                  decoration: buildInputDecoration(label: 'Product Type', icon: Icons.style_outlined),
+                  dropdownColor: pureWhite,
+                  style: const TextStyle(color: textDark),
+                  hint: const Text('Select a product type'),
+                  items: productTypes
+                      .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                      .toList(),
+                  onChanged: (v) => setState(() => selectedProductType = v),
+                  validator: (v) => v == null ? 'Select a product type' : null,
                 ),
                 const SizedBox(height: 16),
 
@@ -321,11 +350,7 @@ class VendorAddProductScreenState extends ConsumerState<VendorAddProductScreen> 
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   style: const TextStyle(color: textDark),
                   decoration: buildInputDecoration(label: 'Price', icon: Icons.attach_money_rounded),
-                  validator: (v) {
-                    if (v == null || v.trim().isEmpty) return 'Enter price';
-                    if (double.tryParse(v.trim()) == null) return 'Enter a valid number';
-                    return null;
-                  },
+                  validator: (v) => FormValidators.validatePrice(v),
                 ),
                 const SizedBox(height: 16),
 

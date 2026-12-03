@@ -171,7 +171,7 @@ class VendorProductsScreen extends ConsumerWidget {
                                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: textDark),
                               ),
                               const SizedBox(height: 4),
-                              Text('\$${p.price.toStringAsFixed(2)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: primaryGreen)),
+                              Text('Rs. ${p.price.toStringAsFixed(0)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: primaryGreen)),
                               const SizedBox(height: 4),
                               Wrap(
                                 spacing: 8,

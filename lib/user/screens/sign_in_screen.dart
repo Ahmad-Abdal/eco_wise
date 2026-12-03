@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/providers/auth_providers.dart';
+import '../../core/utils/form_validators.dart';
 import 'sign_up_screen.dart';
 import 'user_home_shell.dart';
 import 'profile_setup_screen.dart';
@@ -146,6 +147,16 @@ class SignInScreenState extends ConsumerState<SignInScreen> {
         }
       }
 
+      if (role == 'admin') {
+        await Supabase.instance.client.auth.signOut();
+        ref.read(authNotifierProvider.notifier).reset();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('This is an admin account. Use "Login as admin" instead.')),
+        );
+        return;
+      }
+
       if (!mounted) return;
 
       Widget destination;
@@ -272,22 +283,26 @@ class SignInScreenState extends ConsumerState<SignInScreen> {
                   TextFormField(
                     controller: emailController,
                     keyboardType: TextInputType.emailAddress,
+                    textInputAction: TextInputAction.next,
                     style: const TextStyle(color: textDark, fontWeight: FontWeight.w500),
                     decoration: buildInputDecoration(
                       label: 'Email Address',
-                      hint: 'you@example.com',
+                      hint: 'you@gmail.com',
                       icon: Icons.mail_outline_rounded,
                     ),
-                    validator: (value) {
-                      if (value == null || value.trim().isEmpty) return 'Enter your email';
-                      if (!value.contains('@')) return 'Enter a valid email';
-                      return null;
-                    },
+                    validator: (value) => FormValidators.validateAllowedEmail(
+                      value,
+                      emptyMessage: 'Enter your email',
+                    ),
                   ),
                   const SizedBox(height: 16),
                   TextFormField(
                     controller: passwordController,
                     obscureText: obscurePassword,
+                    textInputAction: TextInputAction.done,
+                    onFieldSubmitted: (_) {
+                      if (!authState.isLoading) handleSignIn();
+                    },
                     style: const TextStyle(color: textDark, fontWeight: FontWeight.w500),
                     decoration: buildInputDecoration(
                       label: 'Password',
@@ -302,11 +317,7 @@ class SignInScreenState extends ConsumerState<SignInScreen> {
                         onPressed: () => setState(() => obscurePassword = !obscurePassword),
                       ),
                     ),
-                    validator: (value) {
-                      if (value == null || value.isEmpty) return 'Enter your password';
-                      if (value.length < 6) return 'At least 6 characters';
-                      return null;
-                    },
+                    validator: (value) => FormValidators.validatePassword(value),
                   ),
                   Align(
                     alignment: Alignment.centerRight,

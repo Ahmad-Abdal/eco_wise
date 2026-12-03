@@ -9,6 +9,7 @@ class GreenerAlternative {
   final String name;
   final String? brand;
   final String? category;
+  final String? productType;
   final double price;
   final String imageUrl;
   final int ecoScore;
@@ -20,6 +21,7 @@ class GreenerAlternative {
     required this.name,
     this.brand,
     this.category,
+    this.productType,
     required this.price,
     required this.imageUrl,
     required this.ecoScore,
@@ -36,6 +38,7 @@ class GreenerAlternative {
       name: map['name'] as String? ?? 'Unnamed product',
       brand: map['brand'] as String?,
       category: map['category'] as String?,
+      productType: map['product_type'] as String?,
       price: (map['price'] as num?)?.toDouble() ?? 0,
       imageUrl: map['image_url'] as String? ?? '',
       ecoScore: (map['eco_score'] as num?)?.toInt() ?? 0,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/providers/auth_providers.dart';
+import '../../core/utils/form_validators.dart';
 import '../../admin/screens/admin_sign_in_screen.dart';
 
 class SignUpScreen extends ConsumerStatefulWidget {
@@ -26,6 +27,16 @@ class SignUpScreenState extends ConsumerState<SignUpScreen> {
   final confirmPasswordController = TextEditingController();
   bool obscurePassword = true;
   bool obscureConfirmPassword = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(authNotifierProvider.notifier).reset();
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -67,11 +78,12 @@ class SignUpScreenState extends ConsumerState<SignUpScreen> {
   }
 
   Future<void> handleSignUp() async {
+    FocusScope.of(context).unfocus();
     if (!formKey.currentState!.validate()) return;
 
     await ref.read(authNotifierProvider.notifier).signUp(
           name: nameController.text.trim(),
-          email: emailController.text.trim(),
+          email: emailController.text.trim().toLowerCase(),
           password: passwordController.text,
         );
 
@@ -79,10 +91,33 @@ class SignUpScreenState extends ConsumerState<SignUpScreen> {
 
     final authState = ref.read(authNotifierProvider);
     if (authState.isAuthenticated) {
-      Navigator.pop(context, emailController.text.trim());
-    } else if (authState.errorMessage != null) {
+      ScaffoldMessenger.of(context).clearSnackBars();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(authState.errorMessage!)),
+        const SnackBar(
+          content: Text('Account created successfully! Please sign in.'),
+          backgroundColor: primaryGreen,
+        ),
+      );
+      Navigator.pop(context, emailController.text.trim().toLowerCase());
+    } else if (authState.errorMessage != null) {
+      final err = authState.errorMessage!;
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(err),
+          backgroundColor: Colors.redAccent,
+          duration: const Duration(seconds: 4),
+          action: err.contains('already')
+              ? SnackBarAction(
+                  label: 'Sign In',
+                  textColor: Colors.white,
+                  onPressed: () {
+                    ScaffoldMessenger.of(context).clearSnackBars();
+                    Navigator.pop(context, emailController.text.trim().toLowerCase());
+                  },
+                )
+              : null,
+        ),
       );
     }
   }
@@ -183,47 +218,40 @@ class SignUpScreenState extends ConsumerState<SignUpScreen> {
 
                   TextFormField(
                     controller: nameController,
+                    textInputAction: TextInputAction.next,
                     style: const TextStyle(color: textDark, fontWeight: FontWeight.w500),
                     decoration: buildInputDecoration(
                       label: 'Full Name',
                       hint: 'Enter your full name',
                       icon: Icons.person_outline_rounded,
                     ),
-                    validator: (value) {
-                      if (value == null || value.trim().isEmpty) {
-                        return 'Enter your name';
-                      }
-                      return null;
-                    },
+                    validator: (value) => FormValidators.validatePersonName(value),
                   ),
                   const SizedBox(height: 14),
                   TextFormField(
                     controller: emailController,
                     keyboardType: TextInputType.emailAddress,
+                    textInputAction: TextInputAction.next,
                     style: const TextStyle(color: textDark, fontWeight: FontWeight.w500),
                     decoration: buildInputDecoration(
                       label: 'Email Address',
-                      hint: 'you@example.com',
+                      hint: 'you@gmail.com',
                       icon: Icons.mail_outline_rounded,
                     ),
-                    validator: (value) {
-                      if (value == null || value.trim().isEmpty) {
-                        return 'Enter your email';
-                      }
-                      if (!value.contains('@')) {
-                        return 'Enter a valid email';
-                      }
-                      return null;
-                    },
+                    validator: (value) => FormValidators.validateAllowedEmail(
+                      value,
+                      emptyMessage: 'Enter your email',
+                    ),
                   ),
                   const SizedBox(height: 14),
                   TextFormField(
                     controller: passwordController,
                     obscureText: obscurePassword,
+                    textInputAction: TextInputAction.next,
                     style: const TextStyle(color: textDark, fontWeight: FontWeight.w500),
                     decoration: buildInputDecoration(
                       label: 'Password',
-                      hint: 'Create a strong password',
+                      hint: 'Create a strong password (min 6 chars)',
                       icon: Icons.lock_outline_rounded,
                       suffixIcon: IconButton(
                         icon: Icon(
@@ -236,20 +264,19 @@ class SignUpScreenState extends ConsumerState<SignUpScreen> {
                         },
                       ),
                     ),
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return 'Enter a password';
-                      }
-                      if (value.length < 6) {
-                        return 'Password must be at least 6 characters';
-                      }
-                      return null;
-                    },
+                    validator: (value) => FormValidators.validatePassword(
+                      value,
+                      emptyMessage: 'Enter a password',
+                    ),
                   ),
                   const SizedBox(height: 14),
                   TextFormField(
                     controller: confirmPasswordController,
                     obscureText: obscureConfirmPassword,
+                    textInputAction: TextInputAction.done,
+                    onFieldSubmitted: (_) {
+                      if (!authState.isLoading) handleSignUp();
+                    },
                     style: const TextStyle(color: textDark, fontWeight: FontWeight.w500),
                     decoration: buildInputDecoration(
                       label: 'Confirm Password',
@@ -268,12 +295,10 @@ class SignUpScreenState extends ConsumerState<SignUpScreen> {
                         },
                       ),
                     ),
-                    validator: (value) {
-                      if (value != passwordController.text) {
-                        return 'Passwords do not match';
-                      }
-                      return null;
-                    },
+                    validator: (value) => FormValidators.validateConfirmPassword(
+                      value,
+                      passwordController.text,
+                    ),
                   ),
                   const SizedBox(height: 26),
 

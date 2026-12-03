@@ -8,7 +8,9 @@ import '../providers/admin_store_management_providers.dart';
 import '../providers/add_product_providers.dart';
 import '../providers/dashboard_providers.dart';
 import '../../core/utils/eco_score.dart';
+import '../../core/utils/form_validators.dart';
 import '../../core/constants/categories.dart';
+import '../../core/constants/product_types.dart';
 import '../../core/services/ai_api_service.dart';
 
 class EditProductScreen extends ConsumerStatefulWidget {
@@ -40,6 +42,7 @@ class EditProductScreenState extends ConsumerState<EditProductScreen> {
   String? existingImageUrl;
   File? newImageFile;
   String? selectedCategory;
+  String? selectedProductType;
 
   String material = 'Recycled material';
   String reusable = 'Yes';
@@ -84,6 +87,8 @@ class EditProductScreenState extends ConsumerState<EditProductScreen> {
         descriptionController.text = row['description'] as String? ?? '';
         priceController.text = ((row['price'] as num?) ?? 0).toString();
         selectedCategory = row['category'] as String?;
+        final rawType = row['product_type'] as String?;
+        selectedProductType = (rawType != null && productTypes.contains(rawType)) ? rawType : null;
         material = row['material'] as String? ?? material;
         recyclable = row['recyclable'] as String? ?? recyclable;
         reusable = row['reusable'] as String? ?? reusable;
@@ -152,6 +157,12 @@ class EditProductScreenState extends ConsumerState<EditProductScreen> {
       );
       return;
     }
+    if (selectedProductType == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select a product type')),
+      );
+      return;
+    }
 
     setState(() => isSaving = true);
     try {
@@ -169,6 +180,7 @@ class EditProductScreenState extends ConsumerState<EditProductScreen> {
         'name': nameController.text.trim(),
         'brand': brandController.text.trim().isEmpty ? null : brandController.text.trim(),
         'category': selectedCategory,
+        'product_type': selectedProductType,
         'description': descriptionController.text.trim().isEmpty ? null : descriptionController.text.trim(),
         'price': double.tryParse(priceController.text.trim()) ?? 0,
         'image_url': imageUrl,
@@ -254,7 +266,12 @@ class EditProductScreenState extends ConsumerState<EditProductScreen> {
                         controller: nameController,
                         style: const TextStyle(color: textDark),
                         decoration: buildInputDecoration(label: 'Product name', icon: Icons.inventory_2_outlined),
-                        validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter product name' : null,
+                        validator: (v) {
+                          final t = (v ?? '').trim();
+                          if (t.isEmpty) return 'Enter product name';
+                          if (t.length < 2) return 'Product name must be at least 2 characters';
+                          return null;
+                        },
                       ),
                       const SizedBox(height: 16),
                       DropdownButtonFormField<String>(
@@ -265,6 +282,17 @@ class EditProductScreenState extends ConsumerState<EditProductScreen> {
                         items: productCategories.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
                         onChanged: (v) => setState(() => selectedCategory = v),
                         validator: (v) => v == null ? 'Select a category' : null,
+                      ),
+                      const SizedBox(height: 16),
+                      DropdownButtonFormField<String>(
+                        value: selectedProductType,
+                        decoration: buildInputDecoration(label: 'Product type', icon: Icons.style_outlined),
+                        dropdownColor: pureWhite,
+                        style: const TextStyle(color: textDark),
+                        hint: const Text('Select a product type'),
+                        items: productTypes.map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                        onChanged: (v) => setState(() => selectedProductType = v),
+                        validator: (v) => v == null ? 'Select a product type' : null,
                       ),
                       const SizedBox(height: 16),
                       existingBrandsAsync.when(
@@ -309,11 +337,7 @@ class EditProductScreenState extends ConsumerState<EditProductScreen> {
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         style: const TextStyle(color: textDark),
                         decoration: buildInputDecoration(label: 'Price', icon: Icons.attach_money_rounded),
-                        validator: (v) {
-                          if (v == null || v.trim().isEmpty) return 'Enter price';
-                          if (double.tryParse(v.trim()) == null) return 'Enter a valid number';
-                          return null;
-                        },
+                        validator: (v) => FormValidators.validatePrice(v),
                       ),
                       const SizedBox(height: 16),
                       buildDropdown(

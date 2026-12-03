@@ -1,11 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import '../providers/home_providers.dart';
-import '../providers/profile_providers.dart';
 import '../providers/notifications_providers.dart';
 import '../providers/scan_providers.dart';
-import 'sign_in_screen.dart';
 import 'notifications_screen.dart';
 import 'product_detail_screen.dart';
 
@@ -27,243 +24,11 @@ class UserHomeScreen extends ConsumerWidget {
     'Zero Waste',
   ];
 
-    void handleUserLogout(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: pureWhite,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Sign Out?', style: TextStyle(color: textDark, fontWeight: FontWeight.bold)),
-        content: const Text('Are you sure you want to log out of EcoWise?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel', style: TextStyle(color: textGray, fontWeight: FontWeight.w600)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: primaryGreen,
-              elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Log Out', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true) return;
-
-    await Supabase.instance.client.auth.signOut();
-    ref.invalidate(userDisplayNameProvider);
-    ref.invalidate(currentProfileProvider);
-    ref.invalidate(userEcoScoreProvider);
-    ref.invalidate(recommendedProductsProvider);
-    ref.invalidate(unreadCountProvider);
-
-    if (!context.mounted) return;
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(builder: (context) => const SignInScreen()),
-      (route) => false,
-    );
-  }
-
-  void openProfileDialog(BuildContext context, WidgetRef ref, UserProfile? profile) {
-    showDialog(
-      context: context,
-      builder: (context) => Dialog(
-        backgroundColor: pureWhite,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        clipBehavior: Clip.antiAlias,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 340),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // ---------- Green header with overlapping avatar ----------
-                SizedBox(
-                  height: 140,
-                  child: Stack(
-                    alignment: Alignment.topCenter,
-                    children: [
-                      Container(
-                        height: 92,
-                        decoration: const BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [primaryGreen, Color(0xFF2FA362)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        top: 4,
-                        right: 4,
-                        child: IconButton(
-                          onPressed: () => Navigator.of(context).pop(),
-                          icon: const Icon(Icons.close_rounded, color: Colors.white),
-                        ),
-                      ),
-                      Positioned(
-                        top: 48,
-                        child: Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: pureWhite,
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.10),
-                                blurRadius: 12,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: CircleAvatar(
-                            radius: 40,
-                            backgroundColor: lightGreenBg,
-                            backgroundImage: (profile?.avatarUrl != null)
-                                ? NetworkImage(profile!.avatarUrl!)
-                                : null,
-                            child: profile?.avatarUrl == null
-                                ? const Icon(Icons.person, color: primaryGreen, size: 36)
-                                : null,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // ---------- Name, email, city ----------
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 22),
-                  child: Column(
-                    children: [
-                      Text(
-                        profile?.name ?? 'EcoWise user',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: textDark, fontWeight: FontWeight.bold, fontSize: 20),
-                      ),
-                      if (profile?.email != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          profile!.email!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: textGray, fontSize: 13),
-                        ),
-                      ],
-                      if (profile?.city != null) ...[
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: lightGreenBg,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.location_on_rounded, color: primaryGreen, size: 15),
-                              const SizedBox(width: 4),
-                              Text(
-                                profile!.city!,
-                                style: const TextStyle(color: primaryGreen, fontSize: 12, fontWeight: FontWeight.w600),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-
-                      // ---------- Bio ----------
-                      if (profile?.bio != null) ...[
-                        const SizedBox(height: 16),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: sectionFill,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: borderGray),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'About',
-                                style: TextStyle(color: textGray, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                profile!.bio!,
-                                style: const TextStyle(color: textDark, fontSize: 13, height: 1.4),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-
-                      const SizedBox(height: 20),
-                      Divider(color: borderGray, height: 1),
-                      const SizedBox(height: 16),
-
-                      // ---------- Log out (same logic as before) ----------
-                      SizedBox(
-                        width: double.infinity,
-                        height: 50,
-                        child: TextButton.icon(
-                          style: TextButton.styleFrom(
-                            backgroundColor: Colors.redAccent.withOpacity(0.08),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                          ),
-                          onPressed: () async {
-                            await Supabase.instance.client.auth.signOut();
-
-                            // Clear everything cached for the previous user.
-                            ref.invalidate(userDisplayNameProvider);
-                            ref.invalidate(currentProfileProvider);
-                            ref.invalidate(userEcoScoreProvider);
-                            ref.invalidate(recommendedProductsProvider);
-                            ref.invalidate(unreadCountProvider);
-
-                            if (!context.mounted) return;
-                            Navigator.of(context).pop(); // close dialog
-                            Navigator.pushAndRemoveUntil(
-                              context,
-                              MaterialPageRoute(builder: (context) => const SignInScreen()),
-                              (route) => false,
-                            );
-                          },
-                          icon: const Icon(Icons.logout_rounded, color: Colors.redAccent, size: 19),
-                          label: const Text(
-                            'Log out',
-                            style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w700, fontSize: 15),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-  
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ecoScoreAsync = ref.watch(userEcoScoreProvider);
     final productsAsync = ref.watch(recommendedProductsProvider);
     final displayName = ref.watch(userDisplayNameProvider);
-    final profileAsync = ref.watch(currentProfileProvider);
 
     return ListView(
       padding: EdgeInsets.zero,
@@ -283,16 +48,22 @@ class UserHomeScreen extends ConsumerWidget {
             children: [
               Row(
                 children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white.withOpacity(0.18),
+                  Material(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(14),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => Scaffold.of(context).openDrawer(),
+                      child: const SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: Icon(Icons.menu_rounded, color: Colors.white, size: 24),
+                      ),
                     ),
-                    child: const Icon(Icons.eco_rounded, color: Colors.white, size: 24),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 12),
+                  const Icon(Icons.eco_rounded, color: Colors.white, size: 22),
+                  const SizedBox(width: 6),
                   const Text('EcoWise', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20)),
                   const Spacer(),
                   Consumer(builder: (context, ref, _) {
@@ -308,7 +79,7 @@ class UserHomeScreen extends ConsumerWidget {
                         children: [
                           Container(
                             padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(color: Colors.white.withOpacity(0.18), borderRadius: BorderRadius.circular(14)),
+                            decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(14)),
                             child: const Icon(Icons.notifications_none_rounded, color: Colors.white, size: 22),
                           ),
                           if (unreadCount > 0)
@@ -330,32 +101,6 @@ class UserHomeScreen extends ConsumerWidget {
                       ),
                     );
                   }),
-                  const SizedBox(width: 10),
-                  GestureDetector(
-                    onTap: () => openProfileDialog(context, ref, profileAsync.value),
-                    child: CircleAvatar(
-                      radius: 20,
-                      backgroundColor: Colors.white,
-                      backgroundImage: (profileAsync.value?.avatarUrl != null)
-                          ? NetworkImage(profileAsync.value!.avatarUrl!)
-                          : null,
-                      child: profileAsync.value?.avatarUrl == null
-                          ? const Icon(Icons.person, color: primaryGreen, size: 22)
-                          : null,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  GestureDetector(
-                    onTap: () => handleUserLogout(context, ref),
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.18),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: const Icon(Icons.logout_rounded, color: Colors.white, size: 22),
-                    ),
-                  ),
                 ],
               ),
               const SizedBox(height: 24),
