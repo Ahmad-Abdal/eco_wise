@@ -30,6 +30,7 @@ class UserAppDrawer extends ConsumerWidget {
     await Supabase.instance.client.auth.signOut();
     ref.read(authNotifierProvider.notifier).reset();
     ref.read(adminAuthNotifierProvider.notifier).reset();
+    ref.read(sessionProfileCacheProvider.notifier).clear();
     ref.invalidate(userDisplayNameProvider);
     ref.invalidate(currentProfileProvider);
     ref.invalidate(userEcoScoreProvider);
@@ -51,8 +52,7 @@ class UserAppDrawer extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final profileAsync = ref.watch(currentProfileProvider);
-    final profile = profileAsync.asData?.value;
+    final profile = ref.watch(effectiveCurrentProfileProvider);
     final displayName = ref.watch(userDisplayNameProvider);
     final ecoScoreAsync = ref.watch(userEcoScoreProvider);
     final ticketsAsync = ref.watch(userTicketsStreamProvider);

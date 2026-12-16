@@ -74,9 +74,106 @@ class ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
   }
 
   Future<void> loadStoreCount() async {
-    final comparison = await fetchPriceComparison(widget.product);
+    final comparison = await fetchPriceComparison(
+      widget.product,
+      includeDistances: false,
+    );
     if (!mounted) return;
     setState(() => storeCount = comparison.offers.length);
+  }
+
+  Widget _buildStoreAvailabilityCard(ProductDetail product) {
+    final isChecking = storeCount == null;
+    final totalStores = storeCount ?? 1;
+    final otherStores = totalStores > 1 ? totalStores - 1 : 0;
+    final hasOtherStores = !isChecking && otherStores > 0;
+
+    return GestureDetector(
+      onTap: hasOtherStores ? openComparePrices : null,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: hasOtherStores ? lightGreenBg.withValues(alpha: 0.45) : sectionFill,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: hasOtherStores ? primaryGreen.withValues(alpha: 0.45) : borderGray,
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: hasOtherStores ? lightGreenBg : pureWhite,
+                borderRadius: BorderRadius.circular(12),
+                border: hasOtherStores ? null : Border.all(color: borderGray),
+              ),
+              child: isChecking
+                  ? const Padding(
+                      padding: EdgeInsets.all(11),
+                      child: CircularProgressIndicator(strokeWidth: 2, color: primaryGreen),
+                    )
+                  : Icon(
+                      hasOtherStores ? Icons.storefront_rounded : Icons.store_outlined,
+                      color: hasOtherStores ? primaryGreen : textGray,
+                      size: 20,
+                    ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isChecking
+                        ? 'Checking other stores...'
+                        : hasOtherStores
+                            ? 'Available at $otherStores other ${otherStores == 1 ? 'store' : 'stores'}'
+                            : 'This product is not available at any other store',
+                    style: const TextStyle(
+                      color: textDark,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    isChecking
+                        ? 'Checking if other stores offer this product'
+                        : hasOtherStores
+                            ? 'Compare Eco Score, distance & price across $totalStores stores'
+                            : product.store.name.trim().isNotEmpty
+                                ? 'Only available at ${product.store.name.trim()} right now'
+                                : 'No other store currently lists this product',
+                    style: const TextStyle(color: textGray, fontSize: 11.8, height: 1.3),
+                  ),
+                ],
+              ),
+            ),
+            if (hasOtherStores) ...[
+              const SizedBox(width: 10),
+              ElevatedButton(
+                onPressed: openComparePrices,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: primaryGreen,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: const Text(
+                  'Compare',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> toggleWishlist() async {
@@ -703,50 +800,13 @@ class ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
                           ),
                         ],
 
-                        // Only show store price comparison when the product is sold at > 1 store.
-                        if ((storeCount ?? 0) > 1) ...[
-                          const SizedBox(height: 22),
-                          GestureDetector(
-                            onTap: openComparePrices,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                              decoration: BoxDecoration(
-                                color: pureWhite,
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: borderGray),
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 38,
-                                    height: 38,
-                                    decoration: BoxDecoration(color: lightGreenBg, borderRadius: BorderRadius.circular(11)),
-                                    child: const Icon(Icons.storefront_outlined, color: primaryGreen, size: 19),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'Available at $storeCount stores',
-                                          style: const TextStyle(color: textDark, fontWeight: FontWeight.w700, fontSize: 13.5),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        const Text(
-                                          'Tap to compare store prices & eco scores',
-                                          style: TextStyle(color: textGray, fontSize: 11.5),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const Text('Compare', style: TextStyle(color: primaryGreen, fontWeight: FontWeight.w700, fontSize: 13)),
-                                  const Icon(Icons.chevron_right_rounded, color: primaryGreen, size: 18),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
+                        const SizedBox(height: 22),
+                        const Text(
+                          'Store Availability & Comparison',
+                          style: TextStyle(color: textDark, fontWeight: FontWeight.bold, fontSize: 16),
+                        ),
+                        const SizedBox(height: 10),
+                        _buildStoreAvailabilityCard(product),
                       ],
                     ),
                   ),
@@ -803,14 +863,14 @@ class ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
                           ),
                           onPressed: (storeCount ?? 0) > 1 ? openComparePrices : openStoreDetail,
                           icon: Icon(
-                            (storeCount ?? 0) > 1 ? Icons.bar_chart_rounded : Icons.storefront_rounded,
+                            (storeCount ?? 0) > 1 ? Icons.compare_arrows_rounded : Icons.storefront_rounded,
                             color: Colors.white,
                             size: 18,
                           ),
                           label: FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(
-                              (storeCount ?? 0) > 1 ? 'Compare Prices' : 'View Store',
+                              (storeCount ?? 0) > 1 ? 'Compare Stores' : 'View Store',
                               maxLines: 1,
                               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
                             ),

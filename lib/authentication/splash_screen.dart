@@ -1,17 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import '../core/providers/auth_providers.dart';
-import '../admin/screens/admin_home_screen.dart';
-import '../vendor/screens/vendor_home_screen.dart';
-import '../vendor/screens/vendor_pending_screen.dart';
-import '../vendor/screens/vendor_rejected_screen.dart';
-import '../user/screens/user_home_shell.dart';
-import '../user/screens/profile_setup_screen.dart';
-import '../user/screens/onboarding_screen.dart';
 import '../user/screens/sign_in_screen.dart';
 
 class SplashScreen extends StatefulWidget {
-  const SplashScreen({Key? key}) : super(key: key);
+  const SplashScreen({super.key});
 
   @override
   State<SplashScreen> createState() => SplashScreenState();
@@ -29,7 +20,6 @@ class SplashScreenState extends State<SplashScreen>
 
   late List<AnimationController> leafControllers;
   late List<Animation<double>> leafAnimations;
-  bool isNavigating = false;
 
   final List<LeafConfig> leafConfigs = const [
     LeafConfig(top: 40, left: 20, size: 42, duration: 3200, delay: 0),
@@ -65,13 +55,6 @@ class SplashScreenState extends State<SplashScreen>
         if (mounted) leafControllers[i].forward();
       });
     }
-
-    // Attempt automatic session check after splash animation plays
-    Future.delayed(const Duration(milliseconds: 1800), () {
-      if (mounted && !isNavigating) {
-        checkSessionAndNavigate(auto: true);
-      }
-    });
   }
 
   @override
@@ -82,124 +65,11 @@ class SplashScreenState extends State<SplashScreen>
     super.dispose();
   }
 
-  Future<void> checkSessionAndNavigate({bool auto = false}) async {
-    final session = Supabase.instance.client.auth.currentSession;
-    final user = session?.user;
-
-    // If auto-check and no user, stay on splash screen so user can click "Get Started"
-    if (user == null) {
-      if (!auto && mounted) {
-        isNavigating = true;
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => const SignInScreen()),
-        );
-      }
-      return;
-    }
-
-    isNavigating = true;
-
-    try {
-      final email = user.email?.toLowerCase();
-      if (email == AdminIdentity.email.toLowerCase()) {
-        if (mounted) {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (context) => const AdminHomeScreen()),
-          );
-        }
-        return;
-      }
-
-      final profile = await Supabase.instance.client
-          .from('profiles')
-          .select('role, vendor_status, rejection_reason, profile_completed, onboarding_completed')
-          .eq('id', user.id)
-          .maybeSingle();
-
-      if (!mounted) return;
-
-      if (profile == null) {
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => const ProfileSetupScreen()),
-        );
-        return;
-      }
-
-      var role = profile['role'] as String? ?? 'user';
-      var status = profile['vendor_status'] as String? ?? 'none';
-      var reason = profile['rejection_reason'] as String?;
-
-      if (role != 'vendor' && role != 'admin') {
-        final appRows = await Supabase.instance.client
-            .from('vendor_applications')
-            .select('status, rejection_reason')
-            .eq('user_id', user.id)
-            .order('created_at', ascending: false)
-            .limit(1);
-        final appList = appRows as List<dynamic>;
-        if (appList.isNotEmpty) {
-          final app = appList.first as Map<String, dynamic>;
-          role = 'vendor';
-          status = app['status'] as String? ?? 'pending';
-          reason = app['rejection_reason'] as String?;
-        }
-      }
-
-      if (!mounted) return;
-
-      if (role == 'admin') {
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => const AdminHomeScreen()),
-        );
-      } else if (role == 'vendor') {
-        if (status == 'approved') {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (context) => const VendorHomeScreen()),
-          );
-        } else if (status == 'rejected') {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (context) => VendorRejectedScreen(rejectionReason: reason)),
-          );
-        } else {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (context) => const VendorPendingScreen()),
-          );
-        }
-      } else {
-        final profileCompleted = profile['profile_completed'] as bool? ?? false;
-        final onboardingCompleted = profile['onboarding_completed'] as bool? ?? false;
-        if (!profileCompleted) {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (context) => const ProfileSetupScreen()),
-          );
-        } else if (!onboardingCompleted) {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (context) => const OnboardingScreen()),
-          );
-        } else {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (context) => const UserHomeShell()),
-          );
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => const SignInScreen()),
-        );
-      }
-    }
+  void _goToSignIn() {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (context) => const SignInScreen()),
+    );
   }
 
   Widget buildFloatingLeaf(int index) {
@@ -238,7 +108,7 @@ class SplashScreenState extends State<SplashScreen>
         border: Border.all(color: borderGray, width: 1),
         boxShadow: [
           BoxShadow(
-            color: primaryGreen.withOpacity(0.15),
+            color: primaryGreen.withValues(alpha: 0.15),
             blurRadius: 24,
             spreadRadius: 2,
           ),
@@ -320,7 +190,7 @@ class SplashScreenState extends State<SplashScreen>
                             borderRadius: BorderRadius.circular(28),
                           ),
                         ),
-                        onPressed: () => checkSessionAndNavigate(auto: false),
+                        onPressed: _goToSignIn,
                         child: const Text(
                           'Get Started',
                           style: TextStyle(

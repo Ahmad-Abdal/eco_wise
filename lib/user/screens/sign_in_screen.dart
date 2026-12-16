@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../authentication/forgot_password_screen.dart';
 import '../../core/providers/auth_providers.dart';
 import '../../core/utils/form_validators.dart';
+import '../providers/home_providers.dart';
+import '../providers/notifications_providers.dart';
+import '../providers/profile_providers.dart';
 import 'sign_up_screen.dart';
 import 'user_home_shell.dart';
 import 'profile_setup_screen.dart';
@@ -16,7 +20,7 @@ import '../../vendor/screens/vendor_rejected_screen.dart';
 class SignInScreen extends ConsumerStatefulWidget {
   final String? prefillEmail;
 
-  const SignInScreen({Key? key, this.prefillEmail}) : super(key: key);
+  const SignInScreen({super.key, this.prefillEmail});
 
   @override
   ConsumerState<SignInScreen> createState() => SignInScreenState();
@@ -68,7 +72,7 @@ class SignInScreenState extends ConsumerState<SignInScreen> {
     return InputDecoration(
       labelText: label,
       hintText: hint,
-      hintStyle: TextStyle(color: textGray.withOpacity(0.6), fontSize: 14),
+      hintStyle: TextStyle(color: textGray.withValues(alpha: 0.6), fontSize: 14),
       labelStyle: const TextStyle(color: textGray, fontWeight: FontWeight.w500, fontSize: 14),
       floatingLabelStyle: const TextStyle(color: primaryGreen, fontWeight: FontWeight.w600),
       prefixIcon: Icon(icon, color: textGray, size: 21),
@@ -120,14 +124,24 @@ class SignInScreenState extends ConsumerState<SignInScreen> {
       if (userId != null) {
         final row = await Supabase.instance.client
             .from('profiles')
-            .select('role, vendor_status, rejection_reason, profile_completed, onboarding_completed')
+            .select()
             .eq('id', userId)
             .maybeSingle();
+        if (!mounted) return;
         profileCompleted = row?['profile_completed'] as bool? ?? false;
         onboardingCompleted = row?['onboarding_completed'] as bool? ?? false;
         role = row?['role'] as String? ?? 'user';
         vendorStatus = row?['vendor_status'] as String? ?? 'none';
         rejectionReason = row?['rejection_reason'] as String?;
+
+        ref.read(sessionProfileCacheProvider.notifier).setProfile(
+              row != null ? UserProfile.fromMap(row) : null,
+            );
+        ref.invalidate(currentProfileProvider);
+        ref.invalidate(userDisplayNameProvider);
+        ref.invalidate(userEcoScoreProvider);
+        ref.invalidate(recommendedProductsProvider);
+        ref.invalidate(unreadCountProvider);
 
         // Fallback: If profile role is 'user', check if an application exists in vendor_applications
         if (role != 'vendor' && role != 'admin') {
@@ -322,8 +336,21 @@ class SignInScreenState extends ConsumerState<SignInScreen> {
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton(
-                      onPressed: () {
-                        // TODO: Navigate to forgot password flow
+                      onPressed: () async {
+                        final resetEmail = await Navigator.push<String>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => ForgotPasswordScreen(
+                              initialEmail: emailController.text.trim(),
+                            ),
+                          ),
+                        );
+                        if (resetEmail != null && mounted) {
+                          setState(() {
+                            emailController.text = resetEmail;
+                            passwordController.clear();
+                          });
+                        }
                       },
                       child: const Text(
                         'Forgot password?',
@@ -340,9 +367,9 @@ class SignInScreenState extends ConsumerState<SignInScreen> {
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: primaryGreen,
-                        disabledBackgroundColor: primaryGreen.withOpacity(0.7),
+                        disabledBackgroundColor: primaryGreen.withValues(alpha: 0.7),
                         elevation: 4,
-                        shadowColor: primaryGreen.withOpacity(0.35),
+                        shadowColor: primaryGreen.withValues(alpha: 0.35),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                       ),
                       onPressed: authState.isLoading ? null : handleSignIn,

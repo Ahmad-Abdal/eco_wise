@@ -188,6 +188,16 @@ class FormValidators {
     return null;
   }
 
+  /// Validates an email verification OTP (6-8 numeric digits).
+  static String? validateOtpCode(String? value) {
+    final trimmed = (value ?? '').trim();
+    if (trimmed.isEmpty) return 'Enter the 6-digit verification code';
+    if (!RegExp(r'^[0-9]{6,8}$').hasMatch(trimmed)) {
+      return 'Enter a valid 6-digit numeric code';
+    }
+    return null;
+  }
+
   static String? validatePersonName(
     String? value, {
     String emptyMessage = 'Enter your full name',

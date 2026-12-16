@@ -4,7 +4,7 @@ import '../providers/search_results_providers.dart';
 class FiltersScreen extends StatefulWidget {
   final FilterState initialFilters;
 
-  const FiltersScreen({Key? key, required this.initialFilters}) : super(key: key);
+  const FiltersScreen({super.key, required this.initialFilters});
 
   @override
   State<FiltersScreen> createState() => FiltersScreenState();
@@ -232,31 +232,6 @@ class FiltersScreenState extends State<FiltersScreen> {
                                 }),
                               );
                             }).toList(),
-                          ),
-                        ],
-                      ),
-                    ),
-                    buildSectionCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Row(
-                            children: [
-                              Icon(Icons.inventory_2_outlined, color: textDark, size: 20),
-                              SizedBox(width: 8),
-                              Text('Availability', style: TextStyle(color: textDark, fontWeight: FontWeight.w600, fontSize: 15)),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Checkbox(
-                                value: filters.inStockOnly,
-                                activeColor: primaryGreen,
-                                onChanged: (value) => setState(() => filters = filters.copyWith(inStockOnly: value ?? true)),
-                              ),
-                              const Text('In Stock', style: TextStyle(color: textDark, fontSize: 14)),
-                            ],
                           ),
                         ],
                       ),

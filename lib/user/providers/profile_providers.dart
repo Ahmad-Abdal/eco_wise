@@ -63,6 +63,22 @@ final currentProfileProvider = FutureProvider.autoDispose<UserProfile?>((ref) as
   return UserProfile.fromMap(data);
 });
 
+/// Holds the most recently fetched DB [UserProfile] so Home and Drawer render
+/// the real database name immediately on frame 1 right after Sign In / Profile Setup.
+class ProfileCacheNotifier extends Notifier<UserProfile?> {
+  @override
+  UserProfile? build() => null;
+
+  void setProfile(UserProfile? profile) => state = profile;
+
+  void clear() => state = null;
+}
+
+final sessionProfileCacheProvider =
+    NotifierProvider<ProfileCacheNotifier, UserProfile?>(
+  ProfileCacheNotifier.new,
+);
+
 class ProfileSetupState {
   final bool isSaving;
   final bool isSaved;
@@ -112,15 +128,31 @@ class ProfileSetupNotifier extends Notifier<ProfileSetupState> {
         avatarUrl = supabase.storage.from('avatars').getPublicUrl(fileName);
       }
 
-     await supabase.from('profiles').upsert({
-  'id': userId,
-  'name': name,
-  'email': userEmail,
-  if (avatarUrl != null) 'avatar_url': avatarUrl,
-  'city': city,
-  'bio': bio,
-  'profile_completed': true,  
-});
+      final savedRow = await supabase
+          .from('profiles')
+          .upsert({
+            'id': userId,
+            'name': name,
+            'email': userEmail,
+            'avatar_url': ?avatarUrl,
+            'city': city,
+            'bio': bio,
+            'profile_completed': true,
+          })
+          .select()
+          .maybeSingle();
+
+      // Keep Supabase Auth metadata in sync so it never drifts behind `profiles.name`.
+      try {
+        await supabase.auth.updateUser(UserAttributes(data: {'name': name}));
+      } catch (_) {}
+
+      if (savedRow != null) {
+        ref
+            .read(sessionProfileCacheProvider.notifier)
+            .setProfile(UserProfile.fromMap(savedRow));
+      }
+      ref.invalidate(currentProfileProvider);
 
       state = state.copyWith(isSaving: false, isSaved: true);
     } catch (error) {

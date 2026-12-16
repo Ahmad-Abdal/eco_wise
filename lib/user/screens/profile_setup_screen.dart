@@ -2,12 +2,14 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/utils/form_validators.dart';
 import '../providers/profile_providers.dart';
 import 'onboarding_screen.dart';
+import 'sign_in_screen.dart';
 
 class ProfileSetupScreen extends ConsumerStatefulWidget {
-  const ProfileSetupScreen({Key? key}) : super(key: key);
+  const ProfileSetupScreen({super.key});
 
   @override
   ConsumerState<ProfileSetupScreen> createState() => ProfileSetupScreenState();
@@ -62,6 +64,19 @@ class ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
     }
   }
 
+  Future<void> _goBackToLogin() async {
+    try {
+      await Supabase.instance.client.auth.signOut();
+    } catch (_) {}
+    if (!mounted) return;
+    ref.read(sessionProfileCacheProvider.notifier).clear();
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (context) => const SignInScreen()),
+      (route) => false,
+    );
+  }
+
   Future<void> handleContinue() async {
     if (!formKey.currentState!.validate()) return;
 
@@ -93,33 +108,52 @@ class ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
   Widget build(BuildContext context) {
     final setupState = ref.watch(profileSetupNotifierProvider);
 
-    return Scaffold(
-      backgroundColor: pureWhite,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 24),
-          child: Form(
-            key: formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SizedBox(height: 4),
-                Container(
-                  width: 46,
-                  height: 46,
-                  decoration: BoxDecoration(shape: BoxShape.circle, color: lightGreenBg),
-                  child: const Icon(Icons.eco_rounded, color: primaryGreen, size: 24),
-                ),
-                const SizedBox(height: 18),
-                const Text(
-                  'Set up your profile',
-                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: textDark),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Tell us a little about you to get started.',
-                  style: TextStyle(fontSize: 14, color: textGray.withOpacity(0.9), fontWeight: FontWeight.w500),
-                ),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _goBackToLogin();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: pureWhite,
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(26, 12, 26, 24),
+            child: Form(
+              key: formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      IconButton(
+                        key: const ValueKey('profile_setup_back_btn'),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        tooltip: 'Back to Sign In',
+                        onPressed: setupState.isSaving ? null : _goBackToLogin,
+                        icon: const Icon(Icons.arrow_back_rounded, color: textDark),
+                      ),
+                      const SizedBox(width: 12),
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: const BoxDecoration(shape: BoxShape.circle, color: lightGreenBg),
+                        child: const Icon(Icons.eco_rounded, color: primaryGreen, size: 22),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  const Text(
+                    'Set up your profile',
+                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: textDark),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Tell us a little about you to get started.',
+                    style: TextStyle(fontSize: 14, color: textGray.withValues(alpha: 0.9), fontWeight: FontWeight.w500),
+                  ),
                 const SizedBox(height: 32),
                 Center(
                   child: GestureDetector(
@@ -137,11 +171,11 @@ class ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
                                 ? DecorationImage(image: FileImage(avatarFile!), fit: BoxFit.cover)
                                 : null,
                             boxShadow: [
-                              BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 14, offset: const Offset(0, 4)),
+                              BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 14, offset: const Offset(0, 4)),
                             ],
                           ),
                           child: avatarFile == null
-                              ? Icon(Icons.person_outline_rounded, color: textGray.withOpacity(0.7), size: 42)
+                              ? Icon(Icons.person_outline_rounded, color: textGray.withValues(alpha: 0.7), size: 42)
                               : null,
                         ),
                         Positioned(
@@ -164,7 +198,7 @@ class ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
                 ),
                 const SizedBox(height: 10),
                 Center(
-                  child: Text('Add a photo (optional)', style: TextStyle(color: textGray.withOpacity(0.8), fontSize: 12)),
+                  child: Text('Add a photo (optional)', style: TextStyle(color: textGray.withValues(alpha: 0.8), fontSize: 12)),
                 ),
                 const SizedBox(height: 30),
                 TextFormField(
@@ -214,6 +248,7 @@ class ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 }

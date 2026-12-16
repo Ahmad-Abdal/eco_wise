@@ -142,9 +142,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         profileUpdates['contact_number'] = formattedPhone;
       }
 
-      await supabase.from('profiles').update(profileUpdates).eq('id', user.id);
+      final updatedRow = await supabase
+          .from('profiles')
+          .update(profileUpdates)
+          .eq('id', user.id)
+          .select()
+          .maybeSingle();
       await supabase.auth.updateUser(UserAttributes(data: {'name': cleanName}));
 
+      if (updatedRow != null) {
+        ref
+            .read(sessionProfileCacheProvider.notifier)
+            .setProfile(UserProfile.fromMap(updatedRow));
+      }
       ref.invalidate(currentProfileProvider);
       ref.invalidate(userDisplayNameProvider);
       ref.invalidate(adminDisplayNameProvider);

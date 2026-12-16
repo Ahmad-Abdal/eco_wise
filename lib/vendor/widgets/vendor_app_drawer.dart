@@ -12,10 +12,6 @@ import '../../user/screens/sign_in_screen.dart';
 import '../providers/vendor_auth_provider.dart';
 import '../providers/vendor_dashboard_providers.dart';
 import '../screens/vendor_tickets_screen.dart';
-
-/// Left navigation drawer for Vendors displaying owner name, store name, email,
-/// navigation shortcuts (Home, Products, Reviews), Support Tickets, Settings,
-/// Platform Info screens, and confirmed Log Out.
 class VendorAppDrawer extends ConsumerWidget {
   final int activeTabIndex;
   final ValueChanged<int> onSelectTab;

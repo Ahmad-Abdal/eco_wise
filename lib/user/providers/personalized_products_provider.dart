@@ -5,6 +5,7 @@ class ScoredProduct {
   final String id;
   final String name;
   final String? brand;
+  final String? category;
   final String imageUrl;
   final double price;
   final int ecoScore;
@@ -16,6 +17,7 @@ class ScoredProduct {
     required this.id,
     required this.name,
     this.brand,
+    this.category,
     required this.imageUrl,
     required this.price,
     required this.ecoScore,
@@ -109,6 +111,7 @@ ScoredProduct _toScoredProduct(Map<String, dynamic> row, List<String> reasons) {
     id: row['id'] as String,
     name: row['name'] as String? ?? 'Unnamed product',
     brand: row['brand'] as String?,
+    category: row['category'] as String?,
     imageUrl: row['image_url'] as String? ?? '',
     price: _price(row),
     ecoScore: _eco(row).toInt(),
